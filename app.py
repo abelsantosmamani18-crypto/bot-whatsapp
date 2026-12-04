@@ -383,8 +383,55 @@ def normalizar_etiquetas_multimedia(texto):
     return re.sub(patron_respaldo, _reemplazar_marca, texto, flags=re.IGNORECASE)
 
 
+def filtrar_multimedia_no_solicitada(texto, texto_recibido, memoria, origen_landing, link_enviado, pago_confirmado):
+    """
+    Candado multimedia a 0 tokens:
+    - En tráfico frío normal (Pasos 1-3) no restringe archivos válidos.
+    - Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
+    - En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
+      NO haya pedido explícitamente en su mensaje actual (evitando que se cuele `video-plataforma.mp4`).
+    """
+    if not texto or "[" not in texto:
+        return texto
+
+    texto_norm = normalizar_texto(texto_recibido)
+    modo_estricto = bool(origen_landing or link_enviado or pago_confirmado)
+
+    solicitud_por_archivo = {
+        "temario.pdf": ("temario", "modulo", "pdf", "pensum", "archivo", "no me cargo", "no cargo"),
+        "certificado.png": ("certificado", "diploma", "constancia", "titulo"),
+        "bonos.pdf": ("bono", "regalo", "catalogo"),
+        "video-plataforma.mp4": ("plataforma", "por dentro", "video", "como son las clases"),
+    }
+
+    patron = re.compile(
+        r'\[(VIDEO|IMAGE|DOCUMENT|AUDIO):([^\]]+)\](?:[ \t]*\n(?:[ \t]*(?:🎥|👆\s*📄|👆|📄|🎓)[ \t]*)?)?',
+        flags=re.IGNORECASE,
+    )
+
+    def _evaluar(match):
+        url = match.group(2).strip()
+        archivo = url.split("/")[-1].lower()
+
+        # Nunca reenviar video de bienvenida si ya hay historial o viene de landing
+        if archivo == "video-gancho.mp4" and (memoria or modo_estricto):
+            log(f"[BLINDAJE MEDIA] Bloqueado {archivo} no autorizado.")
+            return ""
+
+        # En Modo Landing, Post-Link o Post-Pago solo dejar pasar si el cliente pidió ese archivo
+        if modo_estricto:
+            claves = solicitud_por_archivo.get(archivo, ())
+            if not any(c in texto_norm for c in claves):
+                log(f"[BLINDAJE MEDIA] Bloqueado {archivo} no solicitado en Landing/Post-Link/Post-Pago.")
+                return ""
+
+        return match.group(0)
+
+    return patron.sub(_evaluar, texto)
+
+
 def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
-    """Bloquea fugas internas, elimina 'en tu país' / 'hoy mismo', corrige **negritas** y ordena emojis tras '?'."""
+    """Bloquea fugas internas, limpia 'tu país' y 'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
     if not texto:
         return ""
 
@@ -395,7 +442,19 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
     texto = PATRON_ETIQUETA_PREFIJO.sub("", texto)
 
     # Blindaje automático a 0 tokens contra muletillas prohibidas
-    texto = re.sub(r'[ \t]*\b(?:en|de)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(
+        r',?[ \t]*(?:para\s+que\s+pagues\s+(?:exactamente\s+)?)?lo\s+que\s+corresponde\s+a\s+tu\s+pa[íi]s\b',
+        '',
+        texto,
+        flags=re.IGNORECASE,
+    )
+    texto = re.sub(r'[ \t]*\b(?:en|de|a|para)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(
+        r'\b(aprovechamos|desbloqueamos|empezamos|aseguramos|separamos|preparamos|inscribirte|inscribes)\s+hoy(?:\s+mismo)?\b',
+        r'\1',
+        texto,
+        flags=re.IGNORECASE,
+    )
     texto = re.sub(r'[ \t]*\bhoy\s+mismo\b', '', texto, flags=re.IGNORECASE)
 
     texto = re.sub(r'\*\*([^*\n]+?)\*\*', r'*\1*', texto)
@@ -545,7 +604,7 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
         "NO está diciendo 'lo voy a pensar' ni despidiéndose con cortesía, "
         f"termina tu respuesta en un último párrafo aparte con UNA sola pregunta cerrada corta que empiece con '{verbo}', "
         f"enfoque SOLO esta palanca: {palanca}, y termine con '? {emoji}'. "
-        "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país' o moneda local. "
+        "PROHIBIDO hablar de cupos, últimos lugares, 'hoy', 'solo hoy', 'hoy mismo' ni 'tu país'. "
         "Nunca copies texto de estas instrucciones ni cierres de mensajes anteriores."
     )
     return nota_caso_d, cierre_respaldo
@@ -948,7 +1007,7 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya conoce el precio promocional de *$30 USD* (o revisó la página del programa 3x1), pero todavía no pidió el enlace oficial. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN pegar el enlace todavía) "
                 "sonando 100% humana, cercana, natural y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país', moneda local o mencionar métodos puntuales como Yape, PagoEfectivo o PayPal si el cliente no los nombró antes. "
+                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país', 'a tu país' o mencionar métodos puntuales como Yape, PagoEfectivo o PayPal si el cliente no los nombró antes. "
                 "Ten en cuenta lo último que conversaron para NO repetir exactamente las mismas frases, y apóyate con naturalidad en estos dos alivios complementarios: "
                 "1) Que no necesita gastar en máquinas caras ni talleres costosos porque puede empezar con implementos sencillos que ya tiene en cocina y avanzar a su ritmo desde casa, acompañada por *6 meses en nuestra Comunidad VIP*. "
                 "2) Que sigue respaldada por los *7 días de garantía* en *Hotmart* si desea probar las clases por dentro sin riesgo. "
@@ -961,7 +1020,7 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya recibió el enlace oficial de Hotmart, pero todavía no ha confirmado su pago. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN volver a pegar la URL del enlace) "
                 "sonando 100% humana, cercana y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'en tu país' o moneda local, y PROHIBIDO mencionar Yape, PagoEfectivo o PayPal salvo que el cliente los haya mencionado antes en el historial. "
+                "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'en tu país' o 'a tu país', y PROHIBIDO mencionar Yape, PagoEfectivo o PayPal salvo que el cliente los haya mencionado antes en el historial. "
                 "Retoma el hilo natural según lo último que hablaron (por ejemplo el método de pago que mencionó): "
                 "pregúntale con naturalidad si pudo abrir bien el enlace o si le apareció algún detalle en pantalla, "
                 "recuérdale brevemente que su pago entra directo por *Hotmart* con total seguridad y cuenta con *7 días de garantía* para revisar el programa por dentro con tranquilidad, "
@@ -1381,15 +1440,39 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 texto_generado = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
 
                 if texto_generado:
+                    with semaforo:
+                        est_actual = estado_remarketing.get(numero_remitente, {})
+                        es_landing_chat = bool(est_actual.get("origen_landing")) or es_mensaje_landing(
+                            normalizar_texto(texto_recibido)
+                        )
+                        link_ya_enviado = bool(est_actual.get("link_enviado")) or any(
+                            "go.hotmart.com" in item.lower() for item in memoria
+                        )
+                        pago_ya_confirmado = bool(est_actual.get("pago_confirmado"))
+
+                    texto_normalizado = normalizar_etiquetas_multimedia(texto_generado)
+                    texto_filtrado = filtrar_multimedia_no_solicitada(
+                        texto_normalizado,
+                        texto_recibido,
+                        memoria,
+                        es_landing_chat,
+                        link_ya_enviado,
+                        pago_ya_confirmado,
+                    )
                     respuesta_limpia = limpiar_formato_whatsapp(
-                        normalizar_etiquetas_multimedia(texto_generado),
+                        texto_filtrado,
                         cierre_respaldo=cierre_respaldo_caso_d,
                     )
                     if respuesta_limpia:
                         respuesta_final = respuesta_limpia
                         gemini_ok = True
-                        # Salvavidas de video de bienvenida: si Gemini olvidó la etiqueta [VIDEO:...], la inyecta
-                        if "video de arriba" in respuesta_final.lower() and "[VIDEO:" not in respuesta_final.upper():
+                        # Salvavidas de video de bienvenida: SOLO en primer mensaje frío sin historial ni landing
+                        if (
+                            not memoria
+                            and not es_landing_chat
+                            and "video de arriba" in respuesta_final.lower()
+                            and "[VIDEO:" not in respuesta_final.upper()
+                        ):
                             respuesta_final = f"[VIDEO:{URL_VIDEO_GANCHO}]\n{respuesta_final}"
                             log(f"[SALVAVIDAS VIDEO] Etiqueta de video-gancho inyectada para {numero_remitente}")
                 else:
