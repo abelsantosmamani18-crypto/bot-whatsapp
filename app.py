@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import time
+import queue
 import base64
 import secrets
 import threading
@@ -14,12 +15,17 @@ from flask import Flask, request, jsonify, render_template, session, Response
 
 app = Flask(__name__)
 
-# --- VARIABLES DE ENTORNO (BASE ORIGINAL + ACCESO AL PANEL) ---
+# --- VARIABLES DE ENTORNO (BASE ORIGINAL + ACCESO AL PANEL + SUPABASE) ---
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "bot_melamina_cejas_2026")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 PANEL_PASSWORD = os.environ.get("PANEL_PASSWORD", "").strip()
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+CUENTA_ID = os.environ.get("CUENTA_ID", "creas_y_aprendes").strip() or "creas_y_aprendes"
+SUPABASE_KEEPALIVE_SEGUNDOS = 12 * 3600  # Pulso cada 12h para evitar pausa por inactividad
 
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or f"{PANEL_PASSWORD}_creas_y_aprendes_secret_2026"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -260,7 +266,7 @@ REMARKETING_HORA_INICIO = (8, 30)   # 8:30 a.m. hora Lima
 REMARKETING_HORA_FIN = (22, 0)      # 10:00 p.m. hora Lima
 VENTANA_META_SEGUNDOS = 23.5 * 3600 # Margen seguro dentro de las 24h gratis de Meta
 
-# --- MEMORIA RAM Y BUZÓN TEMPORAL (BASE ORIGINAL) ---
+# --- MEMORIA RAM Y BUZÓN TEMPORAL (BASE ORIGINAL + RESPALDO INSTANTÁNEO) ---
 historial_conversaciones = {}
 buzon_mensajes = {}
 buzon_media = {}
@@ -269,16 +275,21 @@ candados_clientes = {}
 mensajes_procesados = set()
 ESPERA_SEGUNDOS = 5.0
 
-# --- MEMORIA DE REMARKETING (100% RAM) ---
+# --- MEMORIA DE REMARKETING (SINCRONIZADA CON SUPABASE) ---
 timers_remarketing = {}
 estado_remarketing = {}
 
-# --- MEMORIA DEL PANEL EN VIVO (100% RAM, SIN GOOGLE SHEETS) ---
+# --- MEMORIA DEL PANEL EN VIVO (CACHÉ RAM + PERSISTENCIA EN SUPABASE) ---
 clientes_panel = {}
 mensajes_panel = {}
 
 # --- EL CANDADO DE SEGURIDAD (RLock reentrante para evitar bloqueos) ---
 semaforo = threading.RLock()
+
+# --- COLA DE ESCRITURA PERSISTENTE PARA SUPABASE (SIN BLOQUEAR WHATSAPP NI EL PANEL) ---
+cola_supabase = queue.Queue(maxsize=2000)
+ultimo_ping_supabase = 0.0
+_supabase_inicializado = False
 
 
 def ahora_peru():
@@ -288,6 +299,272 @@ def ahora_peru():
 def log(mensaje):
     """Imprime directo a stderr con flush inmediato para visibilidad real en Render."""
     print(f"[{datetime.now(TZ_PERU).strftime('%H:%M:%S')}] {mensaje}", file=sys.stderr, flush=True)
+
+
+# --- PERSISTENCIA EN SUPABASE (POSTGRESQL VÍA REST API SIN LIBRERÍAS NUEVAS) ---
+def supabase_activo():
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
+
+def _supabase_headers(extra=None):
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Content-Type": "application/json",
+    }
+    # Claves legacy (JWT eyJ...) usan también Authorization: Bearer; claves nuevas sb_secret_ usan solo apikey.
+    if SUPABASE_KEY.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _supabase_request(metodo, tabla, params=None, json_body=None, extra_headers=None, timeout=(5, 10)):
+    if not supabase_activo():
+        return None
+    url = f"{SUPABASE_URL}/rest/v1/{tabla}"
+    headers = _supabase_headers(extra_headers)
+    for intento in range(2):
+        try:
+            res = requests.request(
+                metodo,
+                url,
+                headers=headers,
+                params=params,
+                json=json_body,
+                timeout=timeout,
+            )
+            if res.status_code < 400:
+                return res
+            log(f"[SUPABASE ERROR] {metodo} {tabla} HTTP {res.status_code}: {res.text[:250]}")
+            if res.status_code in (429, 500, 502, 503, 504) and intento == 0:
+                time.sleep(1.5)
+                continue
+            return res
+        except requests.exceptions.RequestException as e:
+            log(f"[SUPABASE EXCEPCION] {metodo} {tabla} intento {intento + 1}: {e}")
+            if intento == 0:
+                time.sleep(1.5)
+                continue
+    return None
+
+
+def _construir_fila_cliente_locked(telefono):
+    """Snapshot del cliente listo para Supabase. Debe llamarse con `semaforo` adquirido."""
+    cli = clientes_panel.get(telefono)
+    if not cli:
+        return None
+    return {
+        "cuenta_id": CUENTA_ID,
+        "telefono": telefono,
+        "nombre": cli.get("nombre") or telefono,
+        "estado_bot": cli.get("estado_bot") or "ACTIVO",
+        "etapa": cli.get("etapa") or "Nuevo",
+        "ultimo_mensaje": cli.get("ultimo_mensaje") or "",
+        "ultima_fecha": cli.get("ultima_fecha") or "",
+        "notas": cli.get("notas") or "",
+        "no_leidos": int(cli.get("no_leidos") or 0),
+        "orden_ts": float(cli.get("_orden") or time.time()),
+        "historial_ia": list(historial_conversaciones.get(telefono, []))[-20:],
+        "estado_rmk": dict(estado_remarketing.get(telefono, {})),
+        "actualizado_en": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def encolar_tarea_supabase(tipo, payload, esperar=False):
+    if not supabase_activo():
+        return
+    evento = threading.Event() if esperar else None
+    try:
+        cola_supabase.put_nowait((tipo, payload, evento))
+    except queue.Full:
+        log(f"[SUPABASE AVISO] Cola llena, omitiendo tarea {tipo}.")
+        return
+    if evento:
+        evento.wait(timeout=5.0)
+
+
+def programar_guardado_cliente(telefono):
+    if not supabase_activo():
+        return
+    with semaforo:
+        fila = _construir_fila_cliente_locked(telefono)
+    if fila:
+        encolar_tarea_supabase("upsert_cliente", fila)
+
+
+def _worker_supabase():
+    global ultimo_ping_supabase
+    while True:
+        tipo, payload, evento = cola_supabase.get()
+        try:
+            if tipo == "upsert_cliente":
+                res = _supabase_request(
+                    "POST",
+                    "clientes",
+                    params={"on_conflict": "cuenta_id,telefono"},
+                    json_body=payload,
+                    extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+                )
+                if res is not None and res.status_code < 400:
+                    ultimo_ping_supabase = time.time()
+
+            elif tipo == "insert_mensaje":
+                res = _supabase_request(
+                    "POST",
+                    "mensajes",
+                    json_body=payload,
+                    extra_headers={"Prefer": "return=minimal"},
+                )
+                if res is not None and res.status_code < 400:
+                    ultimo_ping_supabase = time.time()
+
+            elif tipo == "delete_cliente":
+                tel = payload.get("telefono", "")
+                if tel:
+                    res = _supabase_request(
+                        "DELETE",
+                        "clientes",
+                        params={"cuenta_id": f"eq.{CUENTA_ID}", "telefono": f"eq.{tel}"},
+                        extra_headers={"Prefer": "return=minimal"},
+                    )
+                    if res is not None and res.status_code < 400:
+                        ultimo_ping_supabase = time.time()
+
+            elif tipo == "keepalive":
+                res = _supabase_request(
+                    "GET",
+                    "clientes",
+                    params={"cuenta_id": f"eq.{CUENTA_ID}", "select": "telefono", "limit": "1"},
+                    timeout=(5, 10),
+                )
+                if res is not None and res.status_code < 400:
+                    ultimo_ping_supabase = time.time()
+                    log("[SUPABASE KEEPALIVE] Pulso automático OK (base activa).")
+        except Exception:
+            log(f"[SUPABASE WORKER ERROR] {traceback.format_exc()}")
+        finally:
+            if evento:
+                evento.set()
+            cola_supabase.task_done()
+
+
+def cargar_desde_supabase():
+    """Hidrata clientes, mensajes, memoria de Carla y remarketing desde Supabase al arrancar."""
+    global ultimo_ping_supabase
+    if not supabase_activo():
+        log("[SUPABASE] Sin credenciales configuradas; operando solo en RAM.")
+        return
+
+    res_cli = _supabase_request(
+        "GET",
+        "clientes",
+        params={
+            "cuenta_id": f"eq.{CUENTA_ID}",
+            "order": "orden_ts.desc",
+            "limit": "500",
+        },
+        timeout=(5, 12),
+    )
+    if res_cli is None or res_cli.status_code >= 400:
+        log("[SUPABASE AVISO] No se pudo cargar tabla clientes al iniciar; continuando con respaldo en RAM.")
+        return
+
+    filas_clientes = res_cli.json() or []
+
+    res_msg = _supabase_request(
+        "GET",
+        "mensajes",
+        params={
+            "cuenta_id": f"eq.{CUENTA_ID}",
+            "order": "id.desc",
+            "limit": "3000",
+        },
+        timeout=(5, 12),
+    )
+    filas_mensajes = (res_msg.json() or []) if (res_msg is not None and res_msg.status_code < 400) else []
+
+    with semaforo:
+        for fila in filas_clientes:
+            tel = str(fila.get("telefono") or "").strip()
+            if not tel:
+                continue
+            clientes_panel[tel] = {
+                "telefono": tel,
+                "nombre": fila.get("nombre") or tel,
+                "estado_bot": fila.get("estado_bot") or "ACTIVO",
+                "etapa": fila.get("etapa") or "Nuevo",
+                "ultimo_mensaje": fila.get("ultimo_mensaje") or "",
+                "ultima_fecha": fila.get("ultima_fecha") or "",
+                "notas": fila.get("notas") or "",
+                "no_leidos": int(fila.get("no_leidos") or 0),
+                "_orden": float(fila.get("orden_ts") or 0),
+            }
+
+            hist = fila.get("historial_ia")
+            if isinstance(hist, list) and hist:
+                historial_conversaciones[tel] = [str(x) for x in hist[-20:]]
+
+            rmk = fila.get("estado_rmk")
+            if isinstance(rmk, dict) and rmk:
+                base_rmk = {
+                    "origen_landing": False,
+                    "precio_enviado": False,
+                    "link_enviado": False,
+                    "pago_confirmado": False,
+                    "enviado_post_precio": False,
+                    "enviado_post_link": False,
+                    "ultima_interaccion_cliente": float(fila.get("orden_ts") or time.time()),
+                }
+                base_rmk.update(rmk)
+                estado_remarketing[tel] = base_rmk
+
+        # Los mensajes vienen del más reciente al más antiguo; se invierten para orden cronológico
+        for m in reversed(filas_mensajes):
+            tel = str(m.get("telefono") or "").strip()
+            if not tel:
+                continue
+            mensajes_panel.setdefault(tel, []).append({
+                "remitente": (m.get("remitente") or "CLIENTE").upper(),
+                "texto": m.get("texto") or "",
+                "fecha": m.get("fecha") or "",
+                "media_id": m.get("media_id") or "",
+                "media_type": m.get("media_type") or "text",
+            })
+
+        for tel in list(mensajes_panel.keys()):
+            if len(mensajes_panel[tel]) > 150:
+                mensajes_panel[tel] = mensajes_panel[tel][-150:]
+
+    ultimo_ping_supabase = time.time()
+    log(f"[SUPABASE] Conectado y cargado: {len(filas_clientes)} clientes y {len(filas_mensajes)} mensajes ({CUENTA_ID}).")
+
+
+def verificar_keepalive_supabase():
+    """Aprovecha el ping que mantiene despierto a Render para dar un pulso a Supabase cada 12h."""
+    global ultimo_ping_supabase
+    if not supabase_activo():
+        return
+    ahora = time.time()
+    with semaforo:
+        if (ahora - ultimo_ping_supabase) < SUPABASE_KEEPALIVE_SEGUNDOS:
+            return
+        ultimo_ping_supabase = ahora
+    encolar_tarea_supabase("keepalive", {})
+
+
+def inicializar_supabase():
+    global _supabase_inicializado
+    with semaforo:
+        if _supabase_inicializado:
+            return
+        _supabase_inicializado = True
+    if supabase_activo():
+        hilo = threading.Thread(target=_worker_supabase, daemon=True)
+        hilo.start()
+        cargar_desde_supabase()
+    else:
+        log("[SUPABASE] Sin credenciales configuradas; operando solo en RAM.")
 
 
 def normalizar_texto(texto):
@@ -399,9 +676,9 @@ def filtrar_multimedia_no_solicitada(
 ):
     """
     Candado multimedia a 0 tokens:
-    - En tráfico frío normal (Pasos 1-3) no restringe archivos válidos.
-    - Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
-    - En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
+- En tráfico frío normal (Pasos 1-3) no restringe archivos válidos.
+- Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
+- En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
       NO haya pedido explícitamente en su mensaje actual (evitando que se cuele `video-plataforma.mp4`).
       Si el mensaje actual es una nota de voz, permite el envío solo si Gemini detectó el pedido en el audio.
     """
@@ -884,6 +1161,7 @@ def actualizar_y_programar_remarketing(telefono, respuesta_carla):
         "celebremos",
     )
 
+    fila_para_guardar = None
     with semaforo:
         est = _obtener_estado_rmk_locked(telefono)
 
@@ -894,6 +1172,8 @@ def actualizar_y_programar_remarketing(telefono, respuesta_carla):
         if any(s in resp_low for s in senales_post_pago):
             est["pago_confirmado"] = True
 
+        fila_para_guardar = _construir_fila_cliente_locked(telefono)
+
         cli = clientes_panel.get(telefono)
         pausado = bool(cli and cli.get("estado_bot") == "PAUSADO")
 
@@ -903,51 +1183,52 @@ def actualizar_y_programar_remarketing(telefono, respuesta_carla):
         # Solo programa si vio precio/landing o link, no pagó, no está pausado y aún no recibió seguimiento en ESTA etapa
         if pausado or est["pago_confirmado"] or ya_enviado_etapa or not (est["precio_enviado"] or est["link_enviado"]):
             _cancelar_timer_remarketing_locked(telefono)
-            return
+        else:
+            # Calcular hora exacta respetando horario humano de Lima (8:30 a.m. a 10:00 p.m.)
+            ahora = datetime.now(TZ_PERU)
+            objetivo = ahora + timedelta(minutes=REMARKETING_MINUTOS)
 
-        # Calcular hora exacta respetando horario humano de Lima (8:30 a.m. a 10:00 p.m.)
-        ahora = datetime.now(TZ_PERU)
-        objetivo = ahora + timedelta(minutes=REMARKETING_MINUTOS)
-
-        inicio_hoy = objetivo.replace(
-            hour=REMARKETING_HORA_INICIO[0],
-            minute=REMARKETING_HORA_INICIO[1],
-            second=0,
-            microsecond=0,
-        )
-        fin_hoy = objetivo.replace(
-            hour=REMARKETING_HORA_FIN[0],
-            minute=REMARKETING_HORA_FIN[1],
-            second=0,
-            microsecond=0,
-        )
-
-        if objetivo < inicio_hoy:
-            objetivo = inicio_hoy
-        elif objetivo >= fin_hoy:
-            objetivo = (objetivo + timedelta(days=1)).replace(
+            inicio_hoy = objetivo.replace(
                 hour=REMARKETING_HORA_INICIO[0],
                 minute=REMARKETING_HORA_INICIO[1],
                 second=0,
                 microsecond=0,
             )
+            fin_hoy = objetivo.replace(
+                hour=REMARKETING_HORA_FIN[0],
+                minute=REMARKETING_HORA_FIN[1],
+                second=0,
+                microsecond=0,
+            )
 
-        # Verificar que el envío programado siga dentro de la ventana gratis de 24h de Meta
-        ultimo_ts = est.get("ultima_interaccion_cliente", time.time())
-        if (objetivo.timestamp() - ultimo_ts) > VENTANA_META_SEGUNDOS:
-            _cancelar_timer_remarketing_locked(telefono)
-            log(f"[REMARKETING OMITIDO] Caería fuera de la ventana de 24h de Meta para {telefono}")
-            return
+            if objetivo < inicio_hoy:
+                objetivo = inicio_hoy
+            elif objetivo >= fin_hoy:
+                objetivo = (objetivo + timedelta(days=1)).replace(
+                    hour=REMARKETING_HORA_INICIO[0],
+                    minute=REMARKETING_HORA_INICIO[1],
+                    second=0,
+                    microsecond=0,
+                )
 
-        segundos_espera = max(1.0, (objetivo - ahora).total_seconds())
-        _cancelar_timer_remarketing_locked(telefono)
+            # Verificar que el envío programado siga dentro de la ventana gratis de 24h de Meta
+            ultimo_ts = est.get("ultima_interaccion_cliente", time.time())
+            if (objetivo.timestamp() - ultimo_ts) > VENTANA_META_SEGUNDOS:
+                _cancelar_timer_remarketing_locked(telefono)
+                log(f"[REMARKETING OMITIDO] Caería fuera de la ventana de 24h de Meta para {telefono}")
+            else:
+                segundos_espera = max(1.0, (objetivo - ahora).total_seconds())
+                _cancelar_timer_remarketing_locked(telefono)
 
-        nuevo_timer = threading.Timer(segundos_espera, ejecutar_remarketing, args=[telefono])
-        nuevo_timer.daemon = True
-        timers_remarketing[telefono] = nuevo_timer
-        nuevo_timer.start()
+                nuevo_timer = threading.Timer(segundos_espera, ejecutar_remarketing, args=[telefono])
+                nuevo_timer.daemon = True
+                timers_remarketing[telefono] = nuevo_timer
+                nuevo_timer.start()
 
-        log(f"[REMARKETING PROGRAMADO] {telefono} ({modo}) para {objetivo.strftime('%d/%m %H:%M')} ({int(segundos_espera)}s)")
+                log(f"[REMARKETING PROGRAMADO] {telefono} ({modo}) para {objetivo.strftime('%d/%m %H:%M')} ({int(segundos_espera)}s)")
+
+    if fila_para_guardar:
+        encolar_tarea_supabase("upsert_cliente", fila_para_guardar)
 
 
 def llamar_gemini_api(
@@ -1144,7 +1425,7 @@ def ejecutar_remarketing(numero_remitente):
 
 
 def registrar_interaccion(telefono, remitente, texto, tipo="text", media_id="", nombre="", forzar_etapa=None):
-    """Guarda instantáneamente en la memoria RAM del panel (sin red ni hilos extra)."""
+    """Guarda instantáneamente en RAM y encola la persistencia ordenada en Supabase."""
     fecha = ahora_peru()
     orden = time.time()
     remitente_norm = remitente.upper()
@@ -1156,6 +1437,7 @@ def registrar_interaccion(telefono, remitente, texto, tipo="text", media_id="", 
     elif not resumen and tipo == "audio":
         resumen = "[Nota de voz]"
     resumen = resumen[:120]
+    media_type_final = tipo if media_id else "text"
 
     with semaforo:
         cli = clientes_panel.get(telefono)
@@ -1193,10 +1475,24 @@ def registrar_interaccion(telefono, remitente, texto, tipo="text", media_id="", 
             "texto": texto,
             "fecha": fecha,
             "media_id": media_id,
-            "media_type": tipo if media_id else "text",
+            "media_type": media_type_final,
         })
         if len(mensajes_panel[telefono]) > 150:
             mensajes_panel[telefono] = mensajes_panel[telefono][-150:]
+
+        fila_cliente = _construir_fila_cliente_locked(telefono)
+
+    if fila_cliente:
+        encolar_tarea_supabase("upsert_cliente", fila_cliente)
+        encolar_tarea_supabase("insert_mensaje", {
+            "cuenta_id": CUENTA_ID,
+            "telefono": telefono,
+            "remitente": remitente_norm,
+            "texto": texto or "",
+            "fecha": fecha,
+            "media_id": media_id or "",
+            "media_type": media_type_final,
+        })
 
 
 # --- FUNCIONES DE WHATSAPP CLOUD API ---
@@ -1366,7 +1662,7 @@ def enviar_respuesta_carla(numero_remitente, respuesta_final, activar_remarketin
             if texto_limpio:
                 enviar_mensaje_whatsapp(numero_remitente, texto_limpio)
 
-        # Registrar respuesta de Carla en el Panel (solo RAM)
+        # Registrar respuesta de Carla en el Panel (RAM + Supabase)
         etapa_auto = "Link enviado" if "go.hotmart.com" in respuesta_final else None
         registrar_interaccion(
             telefono=numero_remitente,
@@ -1636,7 +1932,8 @@ def despachar_buzon(numero_remitente):
 # --- RUTAS PRINCIPALES Y WEBHOOK ---
 @app.route("/", methods=["GET"])
 def home():
-    return "Servidor activo, conectado a WhatsApp y Gemini 3.5 Flash-Lite (Arquitectura Modular Universal).", 200
+    verificar_keepalive_supabase()
+    return "Servidor activo, conectado a WhatsApp, Gemini 3.5 Flash-Lite y Supabase (Arquitectura Modular Universal).", 200
 
 
 @app.route("/webhook", methods=["GET", "POST"])
@@ -1767,7 +2064,7 @@ def webhook():
                                 # 0. Cancelar al instante cualquier reloj de remarketing pendiente
                                 registrar_actividad_cliente_rmk(numero_remitente, texto_para_bot or "")
 
-                                # 1. Registrar siempre en el panel (RAM)
+                                # 1. Registrar siempre en el panel (RAM + Supabase)
                                 registrar_interaccion(
                                     telefono=numero_remitente,
                                     remitente="CLIENTE",
@@ -1870,11 +2167,14 @@ def api_chats():
 @app.route("/api/chat/<telefono>", methods=["GET"])
 @requiere_panel_auth
 def api_chat_detalle(telefono):
+    habia_no_leidos = False
     with semaforo:
         cli = clientes_panel.get(telefono)
         if not cli:
             return jsonify({"ok": False, "error": "Cliente no encontrado"}), 404
-        cli["no_leidos"] = 0
+        if cli.get("no_leidos", 0) > 0:
+            cli["no_leidos"] = 0
+            habia_no_leidos = True
         cliente_out = {
             "telefono": cli["telefono"],
             "nombre": cli["nombre"],
@@ -1885,6 +2185,8 @@ def api_chat_detalle(telefono):
             "notas": cli["notas"],
         }
         msgs_out = list(mensajes_panel.get(telefono, []))
+    if habia_no_leidos:
+        programar_guardado_cliente(telefono)
     return jsonify({"ok": True, "cliente": cliente_out, "mensajes": msgs_out}), 200
 
 
@@ -1910,6 +2212,7 @@ def api_toggle_bot():
             buzon_mensajes.pop(telefono, None)
             buzon_media.pop(telefono, None)
 
+    programar_guardado_cliente(telefono)
     return jsonify({"ok": True, "estado_bot": nuevo_estado}), 200
 
 
@@ -1934,6 +2237,33 @@ def api_update_client():
             est = _obtener_estado_rmk_locked(telefono)
             est["pago_confirmado"] = True
 
+    programar_guardado_cliente(telefono)
+    return jsonify({"ok": True}), 200
+
+
+@app.route("/api/reset_chat", methods=["POST"])
+@requiere_panel_auth
+def api_reset_chat():
+    """Borra solo el historial de un contacto específico (en RAM y Supabase) para pruebas limpias."""
+    data = request.get_json(silent=True) or {}
+    telefono = str(data.get("telefono", "")).strip()
+    if not telefono:
+        return jsonify({"ok": False, "error": "Falta teléfono"}), 400
+
+    with semaforo:
+        if telefono in timers:
+            timers[telefono].cancel()
+            del timers[telefono]
+        _cancelar_timer_remarketing_locked(telefono)
+        buzon_mensajes.pop(telefono, None)
+        buzon_media.pop(telefono, None)
+        historial_conversaciones.pop(telefono, None)
+        estado_remarketing.pop(telefono, None)
+        clientes_panel.pop(telefono, None)
+        mensajes_panel.pop(telefono, None)
+
+    encolar_tarea_supabase("delete_cliente", {"telefono": telefono}, esperar=True)
+    log(f"[RESET CHAT] Historial reiniciado para {telefono}")
     return jsonify({"ok": True}), 200
 
 
@@ -1986,6 +2316,9 @@ def api_media(media_id):
         return "Archivo no disponible o expirado en Meta.", 404
     return Response(contenido, mimetype=mime_type or "application/octet-stream")
 
+
+# Inicializar conexión y carga desde Supabase al arrancar el servidor (Gunicorn o local)
+inicializar_supabase()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
