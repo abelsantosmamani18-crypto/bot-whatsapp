@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Panel Creas y Aprendes</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     :root {
       --bg: #eae6df;
@@ -280,7 +281,7 @@
           </div>
           <div class="top-actions">
             <span class="status-dot" title="Conectado en vivo (cada 5s)"></span>
-            <button class="btn-export" onclick="exportExcel()" title="Descargar clientes para Excel">Excel</button>
+            <button class="btn-export" onclick="exportExcel()" title="Descargar clientes en Excel (.xlsx)">Excel</button>
             <button class="btn-logout" onclick="doLogout()">Salir</button>
           </div>
         </div>
@@ -691,25 +692,71 @@
         showToast('No hay clientes para exportar');
         return;
       }
+      const fecha = new Date().toISOString().slice(0, 10);
+      const headers = ['Teléfono', 'Nombre', 'Etapa', 'Estado Bot', 'Último Mensaje', 'Última Fecha', 'Notas'];
+      const filasDatos = allChats.map(c => [
+        String(c.telefono || ''),
+        String(c.nombre || ''),
+        String(c.etapa || 'Nuevo'),
+        String(c.estado_bot || 'ACTIVO'),
+        String(c.ultimo_mensaje || '').replace(/\r?\n/g, ' '),
+        String(c.ultima_fecha || ''),
+        String(c.notas || '').replace(/\r?\n/g, ' ')
+      ]);
+
+      // Exportación nativa a Excel (.xlsx) con columnas separadas, anchos cómodos y filtros
+      if (typeof XLSX !== 'undefined') {
+        const aoa = [headers, ...filasDatos];
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = [
+          { wch: 16 },
+          { wch: 22 },
+          { wch: 18 },
+          { wch: 12 },
+          { wch: 50 },
+          { wch: 18 },
+          { wch: 32 }
+        ];
+        ws['!autofilter'] = {
+          ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: filasDatos.length, c: headers.length - 1 }
+          })
+        };
+
+        for (let r = 1; r <= filasDatos.length; r++) {
+          const cellRef = XLSX.utils.encode_cell({ r, c: 0 });
+          if (ws[cellRef]) {
+            ws[cellRef].t = 's';
+            ws[cellRef].z = '@';
+          }
+        }
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Clientes');
+        XLSX.writeFile(wb, `clientes_creas_y_aprendes_${fecha}.xlsx`);
+        showToast('Excel (.xlsx) descargado ✓');
+        return;
+      }
+
+      // Respaldo CSV con punto y coma (;) para Excel en español si no cargó la librería
       const csvCell = (val) => {
         const str = String(val == null ? '' : val).replace(/\r?\n/g, ' ').replace(/"/g, '""');
         return `"${str}"`;
       };
-      const headers = ['Teléfono', 'Nombre', 'Etapa', 'Estado Bot', 'Último Mensaje', 'Última Fecha', 'Notas'];
-      const rows = allChats.map(c => [
-        `="${String(c.telefono || '').replace(/"/g, '')}"`,
-        csvCell(c.nombre || ''),
-        csvCell(c.etapa || 'Nuevo'),
-        csvCell(c.estado_bot || 'ACTIVO'),
-        csvCell(c.ultimo_mensaje || ''),
-        csvCell(c.ultima_fecha || ''),
-        csvCell(c.notas || '')
-      ].join(','));
+      const rows = filasDatos.map(f => [
+        `="${f[0].replace(/"/g, '')}"`,
+        csvCell(f[1]),
+        csvCell(f[2]),
+        csvCell(f[3]),
+        csvCell(f[4]),
+        csvCell(f[5]),
+        csvCell(f[6])
+      ].join(';'));
 
-      const csvContent = '\uFEFF' + headers.map(csvCell).join(',') + '\r\n' + rows.join('\r\n');
+      const csvContent = '\uFEFF' + headers.map(csvCell).join(';') + '\r\n' + rows.join('\r\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
-      const fecha = new Date().toISOString().slice(0, 10);
       const a = document.createElement('a');
       a.href = url;
       a.download = `clientes_creas_y_aprendes_${fecha}.csv`;
