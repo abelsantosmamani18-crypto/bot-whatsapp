@@ -26,7 +26,12 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 TZ_PERU = timezone(timedelta(hours=-5))
-MIME_SOPORTADOS_GEMINI = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+MIME_SOPORTADOS_GEMINI = {
+    "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf",
+    "audio/ogg", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/aac",
+    "audio/wav", "audio/webm", "audio/flac", "audio/m4a", "audio/x-m4a",
+}
+MIME_AUDIO_ALIAS = {"audio/m4a": "audio/mp4", "audio/x-m4a": "audio/mp4"}
 MAX_BYTES_GEMINI = 5 * 1024 * 1024  # 5 MB máximo para proteger RAM en Render
 
 # --- ARCHIVO ÚNICO DE PROMPT CON SEPARADORES INTERNOS ---
@@ -43,11 +48,11 @@ MAPA_SEPARADORES = {
 
 # --- FILTROS ANTI-FUGA DE DIRECTIVAS INTERNAS ---
 PATRON_FUGA_CORCHETES = re.compile(
-    r"\[(?:INSTRUCCI[ÓO]N\s+INTERNA|ORDEN\s+INTERNA|INSTRUCCI[ÓO]N\s+DE\s+VISI[ÓO]N|ANEXO\b)[^\n\]]*\]?",
+    r"\[(?:INSTRUCCI[ÓO]N\s+INTERNA|ORDEN\s+INTERNA|INSTRUCCI[ÓO]N\s+DE\s+(?:VISI[ÓO]N|AUDIO)|ANEXO\b)[^\n\]]*\]?",
     flags=re.IGNORECASE,
 )
 PATRON_FUGA_LINEA = re.compile(
-    r"^\s*(?:GU[ÍI]A\s+INTERNA\s+DE\s+(?:CIERRE|SEGUIMIENTO|VISI[ÓO]N)[^\n]*|===\s*ANEXO_[A-Z_]+\s*===)\s*$",
+    r"^\s*(?:GU[ÍI]A\s+INTERNA\s+DE\s+(?:CIERRE|SEGUIMIENTO|VISI[ÓO]N|AUDIO)[^\n]*|===\s*ANEXO_[A-Z_]+\s*===)\s*$",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 PATRON_ETIQUETA_PREFIJO = re.compile(
@@ -389,13 +394,16 @@ def normalizar_etiquetas_multimedia(texto):
     return re.sub(patron_respaldo, _reemplazar_marca, texto, flags=re.IGNORECASE)
 
 
-def filtrar_multimedia_no_solicitada(texto, texto_recibido, memoria, origen_landing, link_enviado, pago_confirmado):
+def filtrar_multimedia_no_solicitada(
+    texto, texto_recibido, memoria, origen_landing, link_enviado, pago_confirmado, hay_audio=False
+):
     """
     Candado multimedia a 0 tokens:
     - En tráfico frío normal (Pasos 1-3) no restringe archivos válidos.
     - Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
     - En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
       NO haya pedido explícitamente en su mensaje actual (evitando que se cuele `video-plataforma.mp4`).
+      Si el mensaje actual es una nota de voz, permite el envío solo si Gemini detectó el pedido en el audio.
     """
     if not texto or "[" not in texto:
         return texto
@@ -425,7 +433,7 @@ def filtrar_multimedia_no_solicitada(texto, texto_recibido, memoria, origen_land
             return ""
 
         # En Modo Landing, Post-Link o Post-Pago solo dejar pasar si el cliente pidió ese archivo
-        if modo_estricto:
+        if modo_estricto and not hay_audio:
             claves = solicitud_por_archivo.get(archivo, ())
             if not any(c in texto_norm for c in claves):
                 log(f"[BLINDAJE MEDIA] Bloqueado {archivo} no solicitado en Landing/Post-Link/Post-Pago.")
@@ -739,13 +747,14 @@ def seleccionar_anexos(numero_remitente, texto_recibido, media_recibida, seccion
     """Inyecta dinámicamente solo los anexos relevantes para este turno (pueden combinarse varios)."""
     texto_norm = normalizar_texto(texto_recibido)
     set_palabras = set(re.findall(r"[a-z0-9]+", texto_norm))
+    hay_audio = bool(media_recibida and any(m.get("media_type") == "audio" for m in media_recibida))
 
     with semaforo:
         est = estado_remarketing.get(numero_remitente, {})
         link_enviado = bool(est.get("link_enviado"))
         pago_confirmado = bool(est.get("pago_confirmado"))
 
-    usar_temario = any(k in texto_norm for k in DISPARADORES_TEMARIO)
+    usar_temario = hay_audio or any(k in texto_norm for k in DISPARADORES_TEMARIO)
     usar_pagos = (
         bool(media_recibida)
         or (link_enviado and not pago_confirmado)
@@ -941,7 +950,9 @@ def actualizar_y_programar_remarketing(telefono, respuesta_carla):
         log(f"[REMARKETING PROGRAMADO] {telefono} ({modo}) para {objetivo.strftime('%d/%m %H:%M')} ({int(segundos_espera)}s)")
 
 
-def llamar_gemini_api(instruccion_sistema, prompt_usuario, partes_adjuntas=None, temperatura=0.4):
+def llamar_gemini_api(
+    instruccion_sistema, prompt_usuario, partes_adjuntas=None, temperatura=0.4, permitir_fallback_texto=True
+):
     """Llama a Gemini 3.5 Flash-Lite usando systemInstruction (con respaldo defensivo si el endpoint lo rechaza)."""
     url_gemini = f"https://generativelanguage.googleapis.com/v1/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
     headers_gemini = {"Content-Type": "application/json"}
@@ -977,7 +988,7 @@ def llamar_gemini_api(instruccion_sistema, prompt_usuario, partes_adjuntas=None,
                 time.sleep(2.0)
                 continue
 
-    if (res is None or res.status_code != 200) and partes_adjuntas:
+    if (res is None or res.status_code != 200) and partes_adjuntas and permitir_fallback_texto:
         log("[GEMINI] Reintentando solo con texto tras fallo con adjunto.")
         payload_fallback = {
             "systemInstruction": {"parts": [{"text": instruccion_sistema}]},
@@ -1142,6 +1153,8 @@ def registrar_interaccion(telefono, remitente, texto, tipo="text", media_id="", 
         resumen = "[Imagen]"
     elif not resumen and tipo == "document":
         resumen = "[Documento]"
+    elif not resumen and tipo == "audio":
+        resumen = "[Nota de voz]"
     resumen = resumen[:120]
 
     with semaforo:
@@ -1370,7 +1383,7 @@ def enviar_respuesta_carla(numero_remitente, respuesta_final, activar_remarketin
         log(f"[ENVIO ERROR GENERAL] {traceback.format_exc()}")
 
 
-# --- CEREBRO DE CARLA (PASOS 1-3 + LANDING GRATIS + NÚCLEO FIJO + 3 ANEXOS DESDE 1 SOLO TXT + VISIÓN) ---
+# --- CEREBRO DE CARLA (PASOS 1-3 + LANDING GRATIS + NÚCLEO FIJO + 3 ANEXOS DESDE 1 SOLO TXT + VISIÓN Y AUDIO) ---
 def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=None):
     global historial_conversaciones
 
@@ -1404,7 +1417,17 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
         return
 
     # --- 2. CEREBRO GEMINI 3.5 FLASH-LITE (NÚCLEO ESTÁTICO EN systemInstruction + ANEXOS BAJO DEMANDA) ---
-    respuesta_final = "Lo siento, tengo un problema técnico temporal."
+    hay_audio = bool(media_recibida and any(m.get("media_type") == "audio" for m in media_recibida))
+    texto_sin_marcador_audio = re.sub(
+        r"\[El cliente envió una nota de voz\]", "", texto_recibido or "", flags=re.IGNORECASE
+    ).strip()
+    es_solo_audio = hay_audio and not texto_sin_marcador_audio
+
+    respuesta_fallback_audio = (
+        "No pude escuchar bien tu nota de voz por un inconveniente de conexión 🙏. "
+        "¿Podrías escribírmelo brevemente por texto para ayudarte de inmediato? 😊"
+    )
+    respuesta_final = respuesta_fallback_audio if es_solo_audio else "Lo siento, tengo un problema técnico temporal."
     gemini_ok = False
 
     if GEMINI_API_KEY:
@@ -1419,13 +1442,16 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
             if memoria:
                 texto_historial = "Últimos mensajes de contexto:\n" + "\n".join(memoria)
 
-            nota_vision = ""
+            notas_adjuntos = []
             partes_adjuntas = []
+            tiene_visual_adjunto = False
+            tiene_audio_adjunto = False
 
             if media_recibida:
                 for item in media_recibida[:2]:
                     contenido_bytes, mime_real = descargar_media_whatsapp(item.get("media_id"))
                     mime_usar = (mime_real or item.get("mime_type") or "").split(";")[0].strip().lower()
+                    mime_usar = MIME_AUDIO_ALIAS.get(mime_usar, mime_usar)
                     if contenido_bytes and len(contenido_bytes) <= MAX_BYTES_GEMINI and mime_usar in MIME_SOPORTADOS_GEMINI:
                         b64 = base64.b64encode(contenido_bytes).decode("utf-8")
                         partes_adjuntas.append({
@@ -1434,13 +1460,33 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                                 "data": b64,
                             }
                         })
+                        if mime_usar.startswith("audio/"):
+                            tiene_audio_adjunto = True
+                        else:
+                            tiene_visual_adjunto = True
+                    elif item.get("media_type") == "audio":
+                        log(f"[AUDIO OMITIDO] {numero_remitente} | mime={mime_usar} | bytes={len(contenido_bytes) if contenido_bytes else 0}")
 
-                if partes_adjuntas:
-                    nota_vision = (
+                if tiene_visual_adjunto:
+                    notas_adjuntos.append(
                         "GUÍA INTERNA DE VISIÓN (NO IMPRIMIR NI CITAR): El prospecto adjuntó una imagen o documento PDF. "
                         "Obsérvalo con atención (puede ser un comprobante de pago con tarjeta, PayPal o medio local como Yape, un voucher o código pendiente o pagado como PagoEfectivo u otro comprobante, "
                         "una captura del checkout, del correo de Hotmart o un error en pantalla) y responde exactamente según lo que ves y tus reglas."
                     )
+
+                if tiene_audio_adjunto:
+                    notas_adjuntos.append(
+                        "GUÍA INTERNA DE AUDIO (NO IMPRIMIR NI CITAR): El prospecto envió una nota de voz. "
+                        "Escúchala con atención y responde directamente por texto a lo que preguntó o comentó, "
+                        "siguiendo todas tus reglas de venta, embudo, pagos, post-pago y candados multimedia "
+                        "(responde con naturalidad sin mencionar de forma robótica que escuchaste un audio, y no adjuntes archivos en Modo Landing, Post-Link o Post-Pago salvo que los pida explícitamente en su nota de voz)."
+                    )
+
+            # Si el cliente mandó solo nota de voz y no se pudo adjuntar el audio, no adivinar con Gemini
+            if es_solo_audio and not tiene_audio_adjunto:
+                log(f"[AUDIO FALLBACK] No se pudo procesar nota de voz de {numero_remitente}; pidiendo texto.")
+                enviar_respuesta_carla(numero_remitente, respuesta_fallback_audio, activar_remarketing=False)
+                return
 
             nota_caso_d, cierre_respaldo_caso_d = obtener_nota_rotacion_caso_d(
                 numero_remitente, memoria, media_recibida, texto_recibido
@@ -1451,8 +1497,8 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 secciones_usuario.append(bloque_anexos)
             if texto_historial:
                 secciones_usuario.append(texto_historial)
-            if nota_vision:
-                secciones_usuario.append(nota_vision)
+            if notas_adjuntos:
+                secciones_usuario.append("\n\n".join(notas_adjuntos))
             if nota_caso_d:
                 secciones_usuario.append(nota_caso_d)
             secciones_usuario.append(f"Mensaje actual del prospecto: '{texto_recibido}'")
@@ -1463,6 +1509,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 prompt_usuario,
                 partes_adjuntas=partes_adjuntas,
                 temperatura=0.4,
+                permitir_fallback_texto=not es_solo_audio,
             )
 
             if res is not None and res.status_code == 200:
@@ -1470,6 +1517,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 usage = data.get("usageMetadata") or {}
                 log(
                     f"[TOKENS {numero_remitente}] anexos={anexos_usados or ['ninguno']} | "
+                    f"audio={tiene_audio_adjunto} | "
                     f"entrada={usage.get('promptTokenCount', 0)} | "
                     f"cache={usage.get('cachedContentTokenCount', 0)} | "
                     f"salida={usage.get('candidatesTokenCount', 0)}"
@@ -1498,6 +1546,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                         es_landing_chat,
                         link_ya_enviado,
                         pago_ya_confirmado,
+                        hay_audio=tiene_audio_adjunto,
                     )
                     respuesta_limpia = limpiar_formato_whatsapp(
                         texto_filtrado,
@@ -1688,7 +1737,21 @@ def webhook():
                                             "filename": filename,
                                         }
 
-                                elif tipo_msg in ("audio", "video", "sticker"):
+                                elif tipo_msg == "audio":
+                                    aud_obj = mensaje.get("audio", {})
+                                    media_id = aud_obj.get("id", "")
+                                    mime_type = aud_obj.get("mime_type", "audio/ogg")
+                                    tipo_panel = "audio"
+                                    texto_para_panel = "[Nota de voz recibida]"
+                                    texto_para_bot = "[El cliente envió una nota de voz]"
+                                    if media_id:
+                                        media_info = {
+                                            "media_id": media_id,
+                                            "media_type": "audio",
+                                            "mime_type": mime_type,
+                                        }
+
+                                elif tipo_msg in ("video", "sticker"):
                                     registrar_actividad_cliente_rmk(numero_remitente, "")
                                     registrar_interaccion(
                                         telefono=numero_remitente,
