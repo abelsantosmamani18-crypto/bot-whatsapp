@@ -286,8 +286,10 @@ mensajes_panel = {}
 # --- EL CANDADO DE SEGURIDAD (RLock reentrante para evitar bloqueos) ---
 semaforo = threading.RLock()
 
-# --- COLA DE ESCRITURA PERSISTENTE PARA SUPABASE (SIN BLOQUEAR WHATSAPP NI EL PANEL) ---
-cola_supabase = queue.Queue(maxsize=2000)
+# --- COLA DE ESCRITURA PERSISTENTE PARA SUPABASE (COMPATIBLE CON GUNICORN --preload) ---
+cola_supabase = None
+_worker_supabase_pid = None
+_worker_supabase_hilo = None
 ultimo_ping_supabase = 0.0
 _supabase_inicializado = False
 
@@ -371,12 +373,35 @@ def _construir_fila_cliente_locked(telefono):
     }
 
 
+def _asegurar_worker_supabase_locked():
+    """Debe llamarse con `semaforo` adquirido. Arranca el hilo escritor en el PID real del worker."""
+    global cola_supabase, _worker_supabase_pid, _worker_supabase_hilo
+    pid_actual = os.getpid()
+    if (
+        _worker_supabase_pid == pid_actual
+        and cola_supabase is not None
+        and _worker_supabase_hilo is not None
+        and _worker_supabase_hilo.is_alive()
+    ):
+        return cola_supabase
+
+    q = queue.Queue(maxsize=2000)
+    cola_supabase = q
+    _worker_supabase_pid = pid_actual
+    _worker_supabase_hilo = threading.Thread(target=_worker_supabase, args=(q,), daemon=True)
+    _worker_supabase_hilo.start()
+    log(f"[SUPABASE WORKER] Hilo escritor activo en PID {pid_actual}")
+    return q
+
+
 def encolar_tarea_supabase(tipo, payload, esperar=False):
     if not supabase_activo():
         return
+    with semaforo:
+        q = _asegurar_worker_supabase_locked()
     evento = threading.Event() if esperar else None
     try:
-        cola_supabase.put_nowait((tipo, payload, evento))
+        q.put_nowait((tipo, payload, evento))
     except queue.Full:
         log(f"[SUPABASE AVISO] Cola llena, omitiendo tarea {tipo}.")
         return
@@ -393,10 +418,10 @@ def programar_guardado_cliente(telefono):
         encolar_tarea_supabase("upsert_cliente", fila)
 
 
-def _worker_supabase():
+def _worker_supabase(q):
     global ultimo_ping_supabase
     while True:
-        tipo, payload, evento = cola_supabase.get()
+        tipo, payload, evento = q.get()
         try:
             if tipo == "upsert_cliente":
                 res = _supabase_request(
@@ -446,7 +471,7 @@ def _worker_supabase():
         finally:
             if evento:
                 evento.set()
-            cola_supabase.task_done()
+            q.task_done()
 
 
 def cargar_desde_supabase():
@@ -560,8 +585,6 @@ def inicializar_supabase():
             return
         _supabase_inicializado = True
     if supabase_activo():
-        hilo = threading.Thread(target=_worker_supabase, daemon=True)
-        hilo.start()
         cargar_desde_supabase()
     else:
         log("[SUPABASE] Sin credenciales configuradas; operando solo en RAM.")
