@@ -100,13 +100,19 @@ TEXTO_PASO_3 = (
     "🎥 Y para que veas lo práctico que es aprender a tu ritmo desde casa, arriba te muestro nuestra *plataforma por dentro* en *video HD* ✨.\n\n"
     "El valor normal de los *3 programas completos* es ~$60 USD~, pero con el *50% de descuento* accedes de por vida al *3x1* "
     "por un *único pago de $30 USD* —una inversión que podrías recuperar vendiendo tus primeros *4 sets* 🔥.\n\n"
-    "Y para tu total seguridad, pagas directo en *Hotmart* con *tarjeta de débito*, *tarjeta de crédito* o *medios de pago locales*, "
+    "Y para tu total seguridad, pagas directo en *Hotmart* con *tarjeta de débito*, *tarjeta de crédito*, *PayPal* o *medios de pago locales*, "
     "con *7 días de garantía*: revisas las clases por dentro y, si no cumple tus expectativas, te devuelven el *100%* 🛡️.\n\n"
     "¿Te envío tu *enlace oficial* para que veas tu monto exacto y los medios de pago disponibles, o tienes alguna duda? 📲"
 )
 
-# --- ROTACIÓN AUTOMÁTICA DE CIERRE PARA CASO D (verbo, palanca, emoji, claves_a_evitar_si_ya_salieron) ---
+# --- ROTACIÓN INTERCALADA Y NATURAL PARA CASO D (verbo, palanca, emoji, claves_a_evitar_si_ya_salieron) ---
 ROTACION_CASO_D = (
+    (
+        "¿Te queda alguna otra duda o te envío...",
+        "tu *enlace oficial* con el *50% de descuento* para que veas tu monto exacto y los medios de pago disponibles",
+        "✨",
+        ("monto exacto", "enlace oficial con el"),
+    ),
     (
         "¿Aprovechamos...",
         "el precio promocional de *$30 USD* (único pago de por vida) en lugar de ~$60 USD~",
@@ -114,16 +120,10 @@ ROTACION_CASO_D = (
         ("$30", "30 usd", "$60"),
     ),
     (
-        "¿Te envío...",
-        "tu *enlace oficial* con el *50% de descuento* para que veas tu monto exacto y los medios de pago disponibles",
-        "✨",
-        ("monto exacto", "enlace oficial con el"),
-    ),
-    (
-        "¿Empezamos...",
-        "con la oferta *3x1* (*3 programas completos* por el precio de 1)",
-        "🎓",
-        ("3 programas", "velas artesanales", "jabones artesanales"),
+        "¿Todo claro por aquí para preparar...",
+        "tu ingreso y empezar acompañada desde casa en la *Comunidad VIP*",
+        "📲",
+        ("comunidad vip", "acompanamiento"),
     ),
     (
         "¿Desbloqueamos...",
@@ -132,16 +132,16 @@ ROTACION_CASO_D = (
         ("18 bonos", "bonos exclusivos"),
     ),
     (
-        "¿Te animas a inscribirte...",
-        "sin riesgo respaldada por los *7 días de garantía* en Hotmart",
+        "¿Quieres aclarar algún otro detalle o avanzamos...",
+        "con el respaldo de los *7 días de garantía* en Hotmart",
         "🛡️",
         ("garantia", "7 dias", "devolucion"),
     ),
     (
-        "¿Preparamos...",
-        "tu ingreso para empezar acompañada desde casa en la *Comunidad VIP*",
-        "📲",
-        ("comunidad vip", "acompanamiento"),
+        "¿Empezamos...",
+        "con los *3 programas completos* del *3x1*",
+        "🎓",
+        ("3 programas", "velas artesanales", "jabones artesanales"),
     ),
 )
 
@@ -162,16 +162,18 @@ SENALES_LANDING = (
 BLOQUEO_PASO_1_FRASES = (
     "precio", "cuanto", "cuesta", "costo", "valor", "presencial", "donde",
     "ubicacion", "direccion", "horario", "yape", "plin", "pago", "pagar",
-    "tarjeta", "efectivo", "paypal", "cuota", "material", "insumo", "certificado",
+    "tarjeta", "efectivo", "paypal", "pay pal", "cuota", "material", "insumo", "certificado",
     "diploma", "link", "enlace", "garantia", "tiempo", "duracion", "gratis",
     "bono", "temario", "modulo", "hotmart", "pague", "compre", "estafa", "confiable",
     "seguro", "como funciona", "como es", "como llega", "que incluye", "incluye",
     "de que trata", "que es", "voucher", "comprobante", "correo", "error", "ayuda",
-    "oxxo", "nequi", "efecty", "baloto", "spei", "mercado pago", "mercadopago",
-    "sencillito", "dolar", "dolares", "moneda", "pesos", "soles", "cambio",
+    "oxxo", "nequi", "neki", "efecty", "baloto", "spei", "mercado pago", "mercadopago",
+    "bancolombia", "sencillito", "servipag", "debito bancario", "pago sepa", "con sepa",
+    "aceptan sepa", "daviplata", "bizum", "zelle",
+    "dolar", "dolares", "moneda", "pesos", "soles", "cambio",
 )
 
-BLOQUEO_PASO_1_PALABRAS = {"vale", "hora", "horas", "dura", "duran", "usd", "pse", "mach", "peso"}
+BLOQUEO_PASO_1_PALABRAS = {"vale", "hora", "horas", "dura", "duran", "usd", "pse", "mach", "peso", "oxo"}
 
 BLOQUEO_EXTRA_SOLO_FRIO = ("duda", "dudas", "web", "inscribirme", "inscripcion", "revise")
 
@@ -198,7 +200,9 @@ PALABRAS_BLOQUEO_CONFIRMACION = {
     "pague", "compre", "correo", "hotmart", "solo", "solamente", "unicamente",
     "jabon", "jabones", "vela", "velas", "requiero", "momento", "necesito", "busco",
     "gracias", "agradezco", "entendido", "reviso", "revisare", "aviso", "avisare",
-    "error", "ayuda", "voucher", "oxxo", "nequi", "pse", "efecty", "paypal",
+    "error", "ayuda", "voucher", "oxxo", "oxo", "nequi", "neki", "pse", "efecty",
+    "paypal", "bancolombia", "servipag", "sencillito", "mach", "spei", "daviplata",
+    "bizum", "zelle",
 }
 
 DISPARADORES_TEMARIO = (
@@ -217,17 +221,19 @@ DISPARADORES_TEMARIO = (
 DISPARADORES_PAGOS = (
     "yap", "plin", "tarjet", "debit", "credit", "cuota", "pagoefectivo", "pago efectivo",
     "efectivo", "banco", "interbank", "bbva", "bcp", "scotiabank", "banbif",
-    "caja", "tambo", "kasnet", "agente", "paypal", "pagar", "pago", "pagos", "medio",
+    "caja", "tambo", "kasnet", "agente", "paypal", "pay pal", "pagar", "pago", "pagos", "medio",
     "metodo", "cupon", "109", "189", "aromaterapia", "arcilla", "polimeric", "casilla",
     "marcar", "captura", "pantallazo", "aprob", "codigo", "confirmar",
     "solicitar", "boton", "error", "rechaz", "fallo", "falla", "no puedo", "no me deja",
     "trabo", "trabado", "limite", "saldo", "checkout", "formulario", "celular",
     "matricul", "inscrib", "link", "enlace", "comprar", "deposito", "transfer",
-    "oxxo", "nequi", "efecty", "baloto", "spei", "mercado pago", "mercadopago",
-    "sencillito", "billetera", "dolar", "dolares", "moneda", "pesos", "soles", "cambio",
+    "oxxo", "nequi", "neki", "efecty", "baloto", "spei", "mercado pago", "mercadopago",
+    "bancolombia", "sencillito", "servipag", "debito bancario", "pago sepa", "con sepa",
+    "aceptan sepa", "sepa debito", "daviplata", "bizum", "zelle",
+    "billetera", "dolar", "dolares", "moneda", "pesos", "soles", "cambio",
 )
 
-DISPARADORES_PAGOS_PALABRAS = {"cip", "dni", "pse", "usd", "mach", "peso"}
+DISPARADORES_PAGOS_PALABRAS = {"cip", "dni", "pse", "usd", "mach", "peso", "oxo"}
 
 DISPARADORES_POSTPAGO = (
     "pague", "pagado", "ya hice", "ya cancel", "ya yape", "ya deposit", "ya transfer",
@@ -431,7 +437,7 @@ def filtrar_multimedia_no_solicitada(texto, texto_recibido, memoria, origen_land
 
 
 def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
-    """Bloquea fugas internas, limpia 'tu país' y 'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
+    """Bloquea fugas internas, limpia 'tu país'/'tu región'/'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
     if not texto:
         return ""
 
@@ -443,12 +449,25 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
 
     # Blindaje automático a 0 tokens contra muletillas prohibidas
     texto = re.sub(
+        r'^\s*Te\s+explico\s+con\s+total\s+naturalidad\s*:\s*([a-záéíóúñ])',
+        lambda m: m.group(1).upper(),
+        texto,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    texto = re.sub(
+        r'^\s*Te\s+explico\s+con\s+total\s+naturalidad\s*:\s*',
+        '',
+        texto,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    texto = re.sub(
         r',?[ \t]*(?:para\s+que\s+pagues\s+(?:exactamente\s+)?)?lo\s+que\s+corresponde\s+a\s+tu\s+pa[íi]s\b',
         '',
         texto,
         flags=re.IGNORECASE,
     )
-    texto = re.sub(r'[ \t]*\b(?:en|de|a|para)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'[ \t]*\b(?:en|de|a|para|seg[úu]n)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'[ \t]*\b(?:en|de|a|para|por|seg[úu]n|x)\s+tu\s+regi[óo]n\b', '', texto, flags=re.IGNORECASE)
     texto = re.sub(
         r'\b(aprovechamos|desbloqueamos|empezamos|aseguramos|separamos|preparamos|inscribirte|inscribes)\s+hoy(?:\s+mismo)?\b',
         r'\1',
@@ -515,7 +534,7 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
     if any(k in texto_norm for k in pide_inscripcion_o_link):
         return "", ""
 
-    # 2B. Apagar ante confirmaciones afirmativas cortas o elección directa de método sin pregunta
+    # 2B. Apagar ante confirmaciones afirmativas cortas, "ninguna duda"/"todo claro" tras cierre doble, o elección directa de método
     es_pregunta = ("?" in texto_raw) or ("¿" in texto_raw) or any(
         p in texto_norm for p in ("se puede", "puedo", "aceptan", "tienen", "como ", "cuanto", "cuando", "donde", "cual", "necesito", "incluye", "dura")
     )
@@ -529,11 +548,26 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
             k in ultima_carla
             for k in ("te frena", "te genero duda", "alguna duda puntual que todavia", "cual es esa duda")
         )
+        carla_cierre_doble = any(
+            k in ultima_carla
+            for k in ("alguna otra duda", "algun otro detalle", "todo claro por aqui", "o tienes alguna duda")
+        )
+        sin_dudas_avanza = (
+            len(palabras) <= 6
+            and carla_cierre_doble
+            and any(
+                k in texto_norm
+                for k in ("ninguna", "sin dudas", "sin duda", "no tengo dudas", "no tengo duda", "todo claro", "todo bien")
+            )
+        )
         confirma_metodo_directo = any(
             k in texto_norm
             for k in (
-                "con yape", "con tarjeta", "con pagoefectivo", "con paypal",
-                "con oxxo", "con nequi", "con pse", "con transferencia",
+                "con yape", "con tarjeta", "con pagoefectivo", "con paypal", "con pay pal",
+                "con oxxo", "con oxo", "con nequi", "con neki", "con pse", "con bancolombia",
+                "con efecty", "con spei", "con mercado pago", "con mercadopago",
+                "con sencillito", "con mach", "con servipag", "con sepa", "con debito bancario",
+                "con transferencia",
             )
         )
         es_confirmacion_corta = (
@@ -541,7 +575,7 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
             and bool(set_palabras & PALABRAS_AFIRMATIVAS)
             and not (set_palabras & {"no", "pero", "aunque", "duda", "consulta", "pregunta"})
         )
-        if confirma_metodo_directo or (es_confirmacion_corta and not carla_pregunto_freno):
+        if confirma_metodo_directo or sin_dudas_avanza or (es_confirmacion_corta and not carla_pregunto_freno):
             return "", ""
 
     with semaforo:
@@ -602,10 +636,10 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
         "GUÍA INTERNA DE CIERRE PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
         "Si el cliente NO está pidiendo el enlace, NO está preguntando cómo inscribirse ni confirmando que quiere avanzar (Paso 4), "
         "NO está diciendo 'lo voy a pensar' ni despidiéndose con cortesía, "
-        f"termina tu respuesta en un último párrafo aparte con UNA sola pregunta cerrada corta que empiece con '{verbo}', "
+        f"termina tu respuesta en un último párrafo aparte con UNA sola pregunta natural y corta que empiece con '{verbo}', "
         f"enfoque SOLO esta palanca: {palanca}, y termine con '? {emoji}'. "
-        "PROHIBIDO hablar de cupos, últimos lugares, 'hoy', 'solo hoy', 'hoy mismo' ni 'tu país'. "
-        "Nunca copies texto de estas instrucciones ni cierres de mensajes anteriores."
+        "PROHIBIDO hablar de cupos, últimos lugares, 'hoy', 'solo hoy', 'hoy mismo', 'tu país' ni 'tu región'. "
+        "Varía siempre tu redacción para sonar natural y nunca robot; nunca copies texto de estas instrucciones ni cierres de mensajes anteriores."
     )
     return nota_caso_d, cierre_respaldo
 
@@ -1007,7 +1041,7 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya conoce el precio promocional de *$30 USD* (o revisó la página del programa 3x1), pero todavía no pidió el enlace oficial. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN pegar el enlace todavía) "
                 "sonando 100% humana, cercana, natural y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país', 'a tu país' o mencionar métodos puntuales como Yape, PagoEfectivo o PayPal si el cliente no los nombró antes. "
+                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'tu país', 'tu región' o mencionar métodos locales puntuales como Yape, PagoEfectivo, Nequi u OXXO si el cliente no los nombró antes. "
                 "Ten en cuenta lo último que conversaron para NO repetir exactamente las mismas frases, y apóyate con naturalidad en estos dos alivios complementarios: "
                 "1) Que no necesita gastar en máquinas caras ni talleres costosos porque puede empezar con implementos sencillos que ya tiene en cocina y avanzar a su ritmo desde casa, acompañada por *6 meses en nuestra Comunidad VIP*. "
                 "2) Que sigue respaldada por los *7 días de garantía* en *Hotmart* si desea probar las clases por dentro sin riesgo. "
@@ -1020,11 +1054,11 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya recibió el enlace oficial de Hotmart, pero todavía no ha confirmado su pago. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN volver a pegar la URL del enlace) "
                 "sonando 100% humana, cercana y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'en tu país' o 'a tu país', y PROHIBIDO mencionar Yape, PagoEfectivo o PayPal salvo que el cliente los haya mencionado antes en el historial. "
+                "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'tu país' o 'tu región', y PROHIBIDO mencionar Yape, PagoEfectivo, Nequi u OXXO salvo que el cliente los haya mencionado antes en el historial. "
                 "Retoma el hilo natural según lo último que hablaron (por ejemplo el método de pago que mencionó): "
                 "pregúntale con naturalidad si pudo abrir bien el enlace o si le apareció algún detalle en pantalla, "
                 "recuérdale brevemente que su pago entra directo por *Hotmart* con total seguridad y cuenta con *7 días de garantía* para revisar el programa por dentro con tranquilidad, "
-                "y cierra en el último párrafo SOLO ofreciéndole ayuda inmediata si se trabó en algún paso con su *tarjeta* o con los *medios de pago locales* disponibles."
+                "y cierra en el último párrafo SOLO ofreciéndole ayuda inmediata si se trabó en algún paso con su *tarjeta de débito*, *tarjeta de crédito*, *PayPal* o *medios de pago locales*."
             )
 
         prompt_rmk = f"{texto_historial}{orden_interna}".strip()
@@ -1398,7 +1432,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 if partes_adjuntas:
                     nota_vision = (
                         "GUÍA INTERNA DE VISIÓN (NO IMPRIMIR NI CITAR): El prospecto adjuntó una imagen o documento PDF. "
-                        "Obsérvalo con atención (puede ser un comprobante de pago con tarjeta o medio local como Yape, un voucher o código pendiente o pagado como PagoEfectivo u otro comprobante, "
+                        "Obsérvalo con atención (puede ser un comprobante de pago con tarjeta, PayPal o medio local como Yape, un voucher o código pendiente o pagado como PagoEfectivo u otro comprobante, "
                         "una captura del checkout, del correo de Hotmart o un error en pantalla) y responde exactamente según lo que ves y tus reglas."
                     )
 
