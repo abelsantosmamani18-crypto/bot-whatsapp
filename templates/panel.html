@@ -71,10 +71,11 @@
       width: 9px; height: 9px; border-radius: 50%; background: #4ade80;
       display: inline-block;
     }
-    .btn-logout {
+    .btn-logout, .btn-export {
       background: rgba(255,255,255,0.18); color: #fff; border: none;
       padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
     }
+    .btn-logout:hover, .btn-export:hover { background: rgba(255,255,255,0.28); }
 
     .search-box { padding: 10px 12px; border-bottom: 1px solid #f0f2f5; }
     .search-box input {
@@ -149,6 +150,12 @@
     }
     .btn-pause { background: var(--danger); }
     .btn-resume { background: var(--success); }
+    .btn-reset-chat {
+      padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: #fff; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-reset-chat:hover { border-color: var(--danger); color: var(--danger); background: #fce8e6; }
+    .btn-reset-chat:disabled { opacity: 0.5; cursor: not-allowed; }
 
     .crm-bar {
       background: #fff; padding: 8px 16px; border-bottom: 1px solid var(--border);
@@ -196,6 +203,9 @@
       display: inline-block; padding: 8px 12px; background: rgba(0,0,0,0.06);
       border-radius: 8px; text-decoration: none; color: var(--header);
       font-weight: 600; font-size: 13px; margin-bottom: 6px;
+    }
+    .msg-audio {
+      max-width: 240px; display: block; margin-bottom: 6px;
     }
 
     /* QUICK REPLIES & COMPOSER */
@@ -270,6 +280,7 @@
           </div>
           <div class="top-actions">
             <span class="status-dot" title="Conectado en vivo (cada 5s)"></span>
+            <button class="btn-export" onclick="exportExcel()" title="Descargar clientes para Excel">Excel</button>
             <button class="btn-logout" onclick="doLogout()">Salir</button>
           </div>
         </div>
@@ -304,6 +315,7 @@
               </div>
             </div>
             <div class="chat-controls">
+              <button class="btn-reset-chat" id="btn-reset-chat" onclick="resetChat()" title="Borra solo este chat en RAM y Supabase para pruebas">Reiniciar chat</button>
               <button class="btn-toggle-bot" id="btn-toggle-bot" onclick="toggleBot()">Pausar a Carla</button>
             </div>
           </div>
@@ -592,6 +604,9 @@
             } else if (m.media_id && m.media_type === 'document') {
               const url = '/api/media/' + encodeURIComponent(m.media_id);
               mediaHtml = `<a class="msg-doc" href="${url}" target="_blank" rel="noopener">📄 Abrir documento adjunto</a>`;
+            } else if (m.media_id && m.media_type === 'audio') {
+              const url = '/api/media/' + encodeURIComponent(m.media_id);
+              mediaHtml = `<audio class="msg-audio" controls src="${url}"></audio>`;
             }
 
             return `
@@ -635,6 +650,76 @@
       }
     }
 
+    async function resetChat() {
+      if (!currentPhone) return;
+      const ok = confirm(
+        `¿Reiniciar por completo el chat de +${currentPhone}?\n\n` +
+        `Se borrará su historial solo de este número (en el panel y en Supabase) para que Carla lo atienda desde cero. Los demás clientes no se tocan.`
+      );
+      if (!ok) return;
+
+      const btn = document.getElementById('btn-reset-chat');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/reset_chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ telefono: currentPhone })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          currentPhone = null;
+          currentClient = null;
+          lastMsgCount = 0;
+          document.getElementById('chat-view').style.display = 'none';
+          document.getElementById('empty-state').style.display = 'flex';
+          document.getElementById('layout').classList.remove('chat-open');
+          showToast('Chat reiniciado (RAM y Supabase) ✓');
+          await refreshAll(false);
+        } else {
+          showToast(data.error || 'No se pudo reiniciar el chat');
+        }
+      } catch (e) {
+        showToast('Error de red al reiniciar');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function exportExcel() {
+      if (!allChats || !allChats.length) {
+        showToast('No hay clientes para exportar');
+        return;
+      }
+      const csvCell = (val) => {
+        const str = String(val == null ? '' : val).replace(/\r?\n/g, ' ').replace(/"/g, '""');
+        return `"${str}"`;
+      };
+      const headers = ['Teléfono', 'Nombre', 'Etapa', 'Estado Bot', 'Último Mensaje', 'Última Fecha', 'Notas'];
+      const rows = allChats.map(c => [
+        `="${String(c.telefono || '').replace(/"/g, '')}"`,
+        csvCell(c.nombre || ''),
+        csvCell(c.etapa || 'Nuevo'),
+        csvCell(c.estado_bot || 'ACTIVO'),
+        csvCell(c.ultimo_mensaje || ''),
+        csvCell(c.ultima_fecha || ''),
+        csvCell(c.notas || '')
+      ].join(','));
+
+      const csvContent = '\uFEFF' + headers.map(csvCell).join(',') + '\r\n' + rows.join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const fecha = new Date().toISOString().slice(0, 10);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `clientes_creas_y_aprendes_${fecha}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Lista exportada para Excel ✓');
+    }
+
     async function saveClientMeta() {
       if (!currentPhone) return;
       const etapa = document.getElementById('stage-select').value;
@@ -647,7 +732,7 @@
         });
         const data = await res.json();
         if (data.ok) {
-          showToast('Guardado en Google Sheets ✓');
+          showToast('Guardado ✓');
           await refreshAll(false);
         }
       } catch (e) {
