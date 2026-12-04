@@ -437,7 +437,7 @@ def filtrar_multimedia_no_solicitada(texto, texto_recibido, memoria, origen_land
 
 
 def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
-    """Bloquea fugas internas, limpia 'tu país'/'tu región'/'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
+    """Bloquea fugas internas, limpia muletillas/'tu país'/'tu región'/'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
     if not texto:
         return ""
 
@@ -457,6 +457,12 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
     texto = re.sub(
         r'^\s*Te\s+explico\s+con\s+total\s+naturalidad\s*:\s*',
         '',
+        texto,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    texto = re.sub(
+        r'^[ \t]*¡?(?:(?:ah|oh|s[íi])[ \t]*,?[ \t]*)?claro[ \t]+que[ \t]+s[íi][ \t]*[!.,:;]*[ \t]+([¡¿*]?)([a-záéíóúñ0-9])',
+        lambda m: f"{m.group(1)}{m.group(2).upper()}",
         texto,
         flags=re.IGNORECASE | re.MULTILINE,
     )
