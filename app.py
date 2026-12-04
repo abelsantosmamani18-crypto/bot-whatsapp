@@ -105,26 +105,57 @@ TEXTO_PASO_3 = (
     "¿Te envío tu *enlace oficial* para que veas tu monto exacto y los medios de pago disponibles, o tienes alguna duda? 📲"
 )
 
-# --- ROTACIÓN AUTOMÁTICA DE CIERRE PARA CASO D (POST-PRECIO / MODO LANDING / PRE-LINK) ---
+# --- ROTACIÓN AUTOMÁTICA DE CIERRE PARA CASO D (verbo, palanca, emoji, claves_a_evitar_si_ya_salieron) ---
 ROTACION_CASO_D = (
-    ("¿Aprovechamos...", "el precio promocional de *$30 USD* (único pago de por vida) en lugar de ~$60 USD~", "🔥"),
-    ("¿Te envío...", "tu *enlace oficial* con el *50% de descuento* para que veas tu monto exacto y los medios de pago disponibles", "✨"),
-    ("¿Empezamos...", "con la oferta *3x1* (*3 programas completos* por el precio de 1)", "🎓"),
-    ("¿Desbloqueamos...", "gratis tus *18 bonos exclusivos* junto con tu acceso de por vida", "🎁"),
-    ("¿Te animas a inscribirte...", "sin riesgo respaldada por los *7 días de garantía* en Hotmart", "🛡️"),
-    ("¿Preparamos...", "tu ingreso para empezar acompañada desde casa en la *Comunidad VIP*", "📲"),
+    (
+        "¿Aprovechamos...",
+        "el precio promocional de *$30 USD* (único pago de por vida) en lugar de ~$60 USD~",
+        "🔥",
+        ("$30", "30 usd", "$60"),
+    ),
+    (
+        "¿Te envío...",
+        "tu *enlace oficial* con el *50% de descuento* para que veas tu monto exacto y los medios de pago disponibles",
+        "✨",
+        ("monto exacto", "enlace oficial con el"),
+    ),
+    (
+        "¿Empezamos...",
+        "con la oferta *3x1* (*3 programas completos* por el precio de 1)",
+        "🎓",
+        ("3 programas", "velas artesanales", "jabones artesanales"),
+    ),
+    (
+        "¿Desbloqueamos...",
+        "gratis tus *18 bonos exclusivos* junto con tu acceso de por vida",
+        "🎁",
+        ("18 bonos", "bonos exclusivos"),
+    ),
+    (
+        "¿Te animas a inscribirte...",
+        "sin riesgo respaldada por los *7 días de garantía* en Hotmart",
+        "🛡️",
+        ("garantia", "7 dias", "devolucion"),
+    ),
+    (
+        "¿Preparamos...",
+        "tu ingreso para empezar acompañada desde casa en la *Comunidad VIP*",
+        "📲",
+        ("comunidad vip", "acompanamiento"),
+    ),
 )
 
-# --- SEÑALES DE ENTRADA DESDE LANDING PAGE ---
+# --- SEÑALES INEQUÍVOCAS DE ENTRADA DESDE LANDING WEB (NO SE CRUZA CON FAN PAGE DE FACEBOOK) ---
 SENALES_LANDING = (
-    "revise la pagina",
-    "vi la pagina",
-    "vengo de la pagina",
+    "revise la pagina del programa",
+    "pagina del programa 3x1",
     "pagina del programa",
     "duda antes de inscribirme",
     "tengo una duda antes de inscribirme",
+    "pagina web",
     "revise la web",
     "vi la web",
+    "vengo de la web",
 )
 
 # --- REGLAS DE FILTRO CONSERVADOR (PASOS GRATIS) Y DISPARADORES DE ANEXOS ---
@@ -142,7 +173,7 @@ BLOQUEO_PASO_1_FRASES = (
 
 BLOQUEO_PASO_1_PALABRAS = {"vale", "hora", "horas", "dura", "duran", "usd", "pse", "mach", "peso"}
 
-BLOQUEO_EXTRA_SOLO_FRIO = ("duda", "dudas", "pagina", "web", "inscribirme", "inscripcion", "revise")
+BLOQUEO_EXTRA_SOLO_FRIO = ("duda", "dudas", "web", "inscribirme", "inscripcion", "revise")
 
 SALUDOS_PASO_1 = (
     "hola", "buenas", "buen dia", "buenos dias", "info", "informacion", "interesa",
@@ -257,7 +288,7 @@ def normalizar_texto(texto):
 
 
 def es_mensaje_landing(texto_norm):
-    """Detecta si el cliente llegó desde el botón de WhatsApp de la landing o indica que ya revisó la página."""
+    """Detecta si el cliente llegó desde el botón de WhatsApp de la landing web."""
     if not texto_norm:
         return False
     return any(s in texto_norm for s in SENALES_LANDING)
@@ -353,7 +384,7 @@ def normalizar_etiquetas_multimedia(texto):
 
 
 def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
-    """Bloquea fugas de directivas internas, corrige **negritas** y mueve emojis antes de '?' hacia después del '?'."""
+    """Bloquea fugas internas, elimina 'en tu país' / 'hoy mismo', corrige **negritas** y ordena emojis tras '?'."""
     if not texto:
         return ""
 
@@ -363,12 +394,19 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
     texto = PATRON_FUGA_LINEA.sub("", texto)
     texto = PATRON_ETIQUETA_PREFIJO.sub("", texto)
 
+    # Blindaje automático a 0 tokens contra muletillas prohibidas
+    texto = re.sub(r'[ \t]*\b(?:en|de)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'[ \t]*\bhoy\s+mismo\b', '', texto, flags=re.IGNORECASE)
+
     texto = re.sub(r'\*\*([^*\n]+?)\*\*', r'*\1*', texto)
     texto = re.sub(
         r'\s*([✨🔥🎁💳🛡️😊📋🎓📲🏦👇👋📄🎥🛍️📩💻💫])\s*\?',
         r'? \1',
         texto,
     )
+    texto = re.sub(r'[ \t]{2,}', ' ', texto)
+    texto = re.sub(r'[ \t]+([,.;:?!])', r'\1', texto)
+    texto = re.sub(r'\n[ \t]+', '\n', texto)
     texto = re.sub(r'[ \t]+\n', '\n', texto)
     texto = re.sub(r'\n{3,}', '\n\n', texto).strip()
 
@@ -385,9 +423,8 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
 def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None, texto_recibido=""):
     """
     Si el cliente ya vio temario + precio de $30 USD (Paso 3) —o está en MODO LANDING— y aún NO recibió el link ni pagó,
-    devuelve (nota_caso_d, cierre_respaldo) con la palanca de cierre del turno para evitar cierres repetidos.
-    Se apaga automáticamente ante confirmaciones afirmativas (para permitir el Paso 4 sin trabas)
-    y ante salidas corteses o "lo voy a pensar".
+    devuelve (nota_caso_d, cierre_respaldo) con la palanca de cierre del turno evitando repetir temas recién tocados.
+    Se apaga automáticamente ante pedido de enlace/inscripción, confirmaciones afirmativas o salidas corteses.
     """
     if not memoria or media_recibida:
         return "", ""
@@ -407,7 +444,19 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
     if any(s in texto_norm for s in salidas_corteses) or texto_norm in ("gracias", "ok, gracias", "vale, gracias", "vale gracias"):
         return "", ""
 
-    # 2. Apagar ante confirmaciones afirmativas o pedido de link/pago (deja libre el Paso 4)
+    # 2A. Apagar INMEDIATAMENTE ante pedido directo de enlace o pregunta de cómo inscribirse (deja libre el Paso 4)
+    pide_inscripcion_o_link = (
+        "link", "enlace", "quiero pagar", "quiero inscrib", "quiero matricular",
+        "quiero comprar", "como me inscrib", "como me escrib", "como me incrib",
+        "como me matricul", "como inscrib", "como empiezo", "como compro",
+        "como hago para inscrib", "como hago para comprar", "donde pago",
+        "donde me inscrib", "donde me escrib", "donde compro",
+        "ningun enlace", "ningun link", "falta el enlace", "falta el link",
+    )
+    if any(k in texto_norm for k in pide_inscripcion_o_link):
+        return "", ""
+
+    # 2B. Apagar ante confirmaciones afirmativas cortas o elección directa de método sin pregunta
     es_pregunta = ("?" in texto_raw) or ("¿" in texto_raw) or any(
         p in texto_norm for p in ("se puede", "puedo", "aceptan", "tienen", "como ", "cuanto", "cuando", "donde", "cual", "necesito", "incluye", "dura")
     )
@@ -421,10 +470,9 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
             k in ultima_carla
             for k in ("te frena", "te genero duda", "alguna duda puntual que todavia", "cual es esa duda")
         )
-        pide_link_o_pago = any(
+        confirma_metodo_directo = any(
             k in texto_norm
             for k in (
-                "link", "enlace", "quiero pagar", "quiero inscrib", "quiero matricular",
                 "con yape", "con tarjeta", "con pagoefectivo", "con paypal",
                 "con oxxo", "con nequi", "con pse", "con transferencia",
             )
@@ -434,7 +482,7 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
             and bool(set_palabras & PALABRAS_AFIRMATIVAS)
             and not (set_palabras & {"no", "pero", "aunque", "duda", "consulta", "pregunta"})
         )
-        if pide_link_o_pago or (es_confirmacion_corta and not carla_pregunto_freno):
+        if confirma_metodo_directo or (es_confirmacion_corta and not carla_pregunto_freno):
             return "", ""
 
     with semaforo:
@@ -477,16 +525,27 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
 
         turnos_post_precio = sum(1 for item in memoria[idx_paso_precio + 1:] if item.startswith("Tú:"))
 
-    verbo, palanca, emoji = ROTACION_CASO_D[turnos_post_precio % len(ROTACION_CASO_D)]
+    # Evitar repetir palancas que Carla ya mencionó en sus últimos 2 mensajes
+    ultimas_carla = normalizar_texto("\n".join([item for item in memoria if item.startswith("Tú:")][-2:]))
+    base_idx = turnos_post_precio % len(ROTACION_CASO_D)
+    idx_elegido = base_idx
+    for offset in range(len(ROTACION_CASO_D)):
+        cand = (base_idx + offset) % len(ROTACION_CASO_D)
+        claves_evitar = ROTACION_CASO_D[cand][3]
+        if not any(c in ultimas_carla for c in claves_evitar):
+            idx_elegido = cand
+            break
+
+    verbo, palanca, emoji, _ = ROTACION_CASO_D[idx_elegido]
     cierre_respaldo = f"{verbo.rstrip('.')} {palanca}? {emoji}"
 
     nota_caso_d = (
         "GUÍA INTERNA DE CIERRE PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
-        "Si el cliente NO está pidiendo el enlace ni confirmando que quiere avanzar (Paso 4), "
+        "Si el cliente NO está pidiendo el enlace, NO está preguntando cómo inscribirse ni confirmando que quiere avanzar (Paso 4), "
         "NO está diciendo 'lo voy a pensar' ni despidiéndose con cortesía, "
         f"termina tu respuesta en un último párrafo aparte con UNA sola pregunta cerrada corta que empiece con '{verbo}', "
         f"enfoque SOLO esta palanca: {palanca}, y termine con '? {emoji}'. "
-        "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', país o moneda local. "
+        "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país' o moneda local. "
         "Nunca copies texto de estas instrucciones ni cierres de mensajes anteriores."
     )
     return nota_caso_d, cierre_respaldo
@@ -889,7 +948,7 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya conoce el precio promocional de *$30 USD* (o revisó la página del programa 3x1), pero todavía no pidió el enlace oficial. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN pegar el enlace todavía) "
                 "sonando 100% humana, cercana, natural y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', país, moneda local o mencionar métodos puntuales como Yape, PagoEfectivo o PayPal si el cliente no los nombró antes. "
+                "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'en tu país', moneda local o mencionar métodos puntuales como Yape, PagoEfectivo o PayPal si el cliente no los nombró antes. "
                 "Ten en cuenta lo último que conversaron para NO repetir exactamente las mismas frases, y apóyate con naturalidad en estos dos alivios complementarios: "
                 "1) Que no necesita gastar en máquinas caras ni talleres costosos porque puede empezar con implementos sencillos que ya tiene en cocina y avanzar a su ritmo desde casa, acompañada por *6 meses en nuestra Comunidad VIP*. "
                 "2) Que sigue respaldada por los *7 días de garantía* en *Hotmart* si desea probar las clases por dentro sin riesgo. "
@@ -902,7 +961,7 @@ def ejecutar_remarketing(numero_remitente):
                 "Ya recibió el enlace oficial de Hotmart, pero todavía no ha confirmado su pago. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN volver a pegar la URL del enlace) "
                 "sonando 100% humana, cercana y breve (máximo 2 a 3 párrafos cortos). "
-                "PROHIBIDO hablar de cupos, 'solo hoy', país o moneda local, y PROHIBIDO mencionar Yape, PagoEfectivo o PayPal salvo que el cliente los haya mencionado antes en el historial. "
+                "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'en tu país' o moneda local, y PROHIBIDO mencionar Yape, PagoEfectivo o PayPal salvo que el cliente los haya mencionado antes en el historial. "
                 "Retoma el hilo natural según lo último que hablaron (por ejemplo el método de pago que mencionó): "
                 "pregúntale con naturalidad si pudo abrir bien el enlace o si le apareció algún detalle en pantalla, "
                 "recuérdale brevemente que su pago entra directo por *Hotmart* con total seguridad y cuenta con *7 días de garantía* para revisar el programa por dentro con tranquilidad, "
