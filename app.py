@@ -100,7 +100,7 @@ TEXTO_PASO_2 = (
     "👆📄 Para que veas exactamente todo lo que vas a dominar, arriba tienes el *temario oficial en PDF* con los módulos de los 3 programas (*Velas, Jabones y creación de tu Marca*) 📋.\n\n"
     f"[IMAGE:{URL_CERTIFICADO}]\n"
     "🎓 Y para respaldar tu emprendimiento frente a tus clientes, al finalizar recibirás este *Certificado Internacional* con tu nombre 💫.\n\n"
-    "¿Tienes alguna consulta sobre los módulos o te muestro ahora el *precio promocional* junto con los *18 bonos* y la plataforma por dentro? 🎁"
+    "¿Tienes alguna consulta sobre los módulos o te muestro ahora los *18 bonos*, la *plataforma por dentro* y el *precio promocional*? 🎁"
 )
 
 TEXTO_PASO_3 = (
@@ -744,8 +744,38 @@ def filtrar_multimedia_no_solicitada(
     return patron.sub(_evaluar, texto)
 
 
-def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
-    """Bloquea fugas internas, limpia muletillas/'tu país'/'tu región'/'hoy' en cierres, corrige **negritas** y ordena emojis tras '?'."""
+def evitar_enlace_repetido(texto, texto_recibido, memoria, hay_audio=False):
+    """Evita volver a pegar el enlace de Hotmart en turnos seguidos si ya se envió recientemente y el cliente no lo pidió."""
+    if not texto or hay_audio or "go.hotmart.com" not in texto.lower() or not memoria:
+        return texto
+
+    ultimas_carla = [item for item in memoria if item.startswith("Tú:")][-3:]
+    if not any("go.hotmart.com" in item.lower() for item in ultimas_carla):
+        return texto
+
+    texto_norm = normalizar_texto(texto_recibido)
+    pide_enlace_otra_vez = (
+        "link", "enlace", "url", "pasame", "enviame", "enviane", "mandame",
+        "reenvia", "otra vez", "de nuevo", "nuevamente", "no me llega",
+        "no lo veo", "no aparece", "no abre", "no carga", "donde pago",
+        "donde entro", "como entro", "como ingreso", "quiero inscrib",
+        "quiero pagar", "quiero comprar", "quiero matricular",
+    )
+    if any(k in texto_norm for k in pide_enlace_otra_vez):
+        return texto
+
+    parrafos = [p.strip() for p in re.split(r'\n\s*\n', texto) if p.strip()]
+    parrafos_sin_link = [p for p in parrafos if "go.hotmart.com" not in p.lower()]
+
+    if parrafos_sin_link and len(parrafos_sin_link) < len(parrafos):
+        log("[BLINDAJE LINK] Enlace repetido omitido en turno consecutivo.")
+        return "\n\n".join(parrafos_sin_link)
+
+    return texto
+
+
+def limpiar_formato_whatsapp(texto, cierre_respaldo="", quitar_saludo_repetido=False):
+    """Bloquea fugas internas, limpia saludos repetidos, muletillas/'tu país'/'tu región'/'hoy', corrige **negritas** y ordena emojis tras '?'."""
     if not texto:
         return ""
 
@@ -755,7 +785,17 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
     texto = PATRON_FUGA_LINEA.sub("", texto)
     texto = PATRON_ETIQUETA_PREFIJO.sub("", texto)
 
-    # Blindaje automático a 0 tokens contra muletillas prohibidas
+    # Quitar saludos repetidos a mitad de conversación sin afectar remarketing ni primer saludo
+    if quitar_saludo_repetido:
+        texto = re.sub(
+            r'^\s*¡?hola(?:\s+de\s+nuevo)?[!.,:;]*\s*(?:(?:👋|😊|✨)\s*)?([¡¿*]?)([a-záéíóúñA-ZÁÉÍÓÚÑ0-9])',
+            lambda m: f"{m.group(1)}{m.group(2).upper()}",
+            texto,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    # Blindaje automático a 0 tokens contra muletillas prohibidas y deslices de redacción
     texto = re.sub(
         r'^\s*Te\s+explico\s+con\s+total\s+naturalidad\s*:\s*([a-záéíóúñ])',
         lambda m: m.group(1).upper(),
@@ -783,12 +823,15 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo=""):
     texto = re.sub(r'[ \t]*\b(?:en|de|a|para|seg[úu]n)\s+tu\s+pa[íi]s\b', '', texto, flags=re.IGNORECASE)
     texto = re.sub(r'[ \t]*\b(?:en|de|a|para|por|seg[úu]n|x)\s+tu\s+regi[óo]n\b', '', texto, flags=re.IGNORECASE)
     texto = re.sub(
-        r'\b(aprovechamos|desbloqueamos|empezamos|aseguramos|separamos|preparamos|inscribirte|inscribes)\s+hoy(?:\s+mismo)?\b',
+        r'\b(aprovechamos|desbloqueamos|empezamos|empezar|comenzar|iniciar|aseguramos|separamos|preparamos|inscribirte|inscribes)\s+hoy(?:\s+mismo)?\b',
         r'\1',
         texto,
         flags=re.IGNORECASE,
     )
+    texto = re.sub(r'[ \t]*\b(?:desde|para|solo)\s+hoy(?:\s+mismo)?\b', '', texto, flags=re.IGNORECASE)
     texto = re.sub(r'[ \t]*\bhoy\s+mismo\b', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'¿\s*Te\s+avisas\b', '¿Me avisas', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'\bTe\s+avisas\b', 'Me avisas', texto, flags=re.IGNORECASE)
 
     texto = re.sub(r'\*\*([^*\n]+?)\*\*', r'*\1*', texto)
     texto = re.sub(
@@ -1675,7 +1718,8 @@ def enviar_respuesta_carla(numero_remitente, respuesta_final, activar_remarketin
                     enviar_mensaje_whatsapp(numero_remitente, caption_actual)
 
                 if texto_post_media:
-                    time.sleep(2.5)
+                    # Pausa extra tras video-plataforma.mp4 para que Meta entregue el MP4 antes del bloque final de precio
+                    time.sleep(8.0 if exito else 1.5)
                     enviar_mensaje_whatsapp(numero_remitente, texto_post_media)
 
                 if not es_ultimo:
@@ -1867,9 +1911,17 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                         pago_ya_confirmado,
                         hay_audio=tiene_audio_adjunto,
                     )
-                    respuesta_limpia = limpiar_formato_whatsapp(
+                    texto_sin_link_repetido = evitar_enlace_repetido(
                         texto_filtrado,
+                        texto_recibido,
+                        memoria,
+                        hay_audio=tiene_audio_adjunto,
+                    )
+                    ya_saludo_antes = any(item.startswith("Tú:") for item in memoria)
+                    respuesta_limpia = limpiar_formato_whatsapp(
+                        texto_sin_link_repetido,
                         cierre_respaldo=cierre_respaldo_caso_d,
+                        quitar_saludo_repetido=ya_saludo_antes,
                     )
                     if respuesta_limpia:
                         respuesta_final = respuesta_limpia
