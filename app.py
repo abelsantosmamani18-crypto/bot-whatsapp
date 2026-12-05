@@ -40,15 +40,19 @@ MIME_SOPORTADOS_GEMINI = {
 MIME_AUDIO_ALIAS = {"audio/m4a": "audio/mp4", "audio/x-m4a": "audio/mp4"}
 MAX_BYTES_GEMINI = 5 * 1024 * 1024  # 5 MB máximo para proteger RAM en Render
 
-# --- ARCHIVO ÚNICO DE PROMPT CON SEPARADORES INTERNOS ---
+# --- ARCHIVO ÚNICO DE PROMPT CON SEPARADORES INTERNOS (6 ANEXOS MODULARES) ---
 ARCHIVO_PROMPT = "prompt_ventas_universal.txt"
 PATRON_SEPARADORES = re.compile(
-    r"^\s*===\s*(ANEXO_TEMARIO|ANEXO_PAGOS|ANEXO_POSTPAGO)\s*===\s*$",
+    r"^\s*===\s*(ANEXO_EMBUDO_FRIO|ANEXO_TEMARIO|ANEXO_PAGOS_BASE|ANEXO_YAPE_PLIN|ANEXO_PAGOEFECTIVO|ANEXO_PAGOS|ANEXO_POSTPAGO)\s*===\s*$",
     flags=re.MULTILINE | re.IGNORECASE,
 )
 MAPA_SEPARADORES = {
+    "ANEXO_EMBUDO_FRIO": "embudo_frio",
     "ANEXO_TEMARIO": "temario",
-    "ANEXO_PAGOS": "pagos",
+    "ANEXO_PAGOS_BASE": "pagos_base",
+    "ANEXO_YAPE_PLIN": "yape_plin",
+    "ANEXO_PAGOEFECTIVO": "pagoefectivo",
+    "ANEXO_PAGOS": "pagos_base",  # Respaldo de compatibilidad si existiera etiqueta anterior
     "ANEXO_POSTPAGO": "postpago",
 }
 
@@ -58,7 +62,7 @@ PATRON_FUGA_CORCHETES = re.compile(
     flags=re.IGNORECASE,
 )
 PATRON_FUGA_LINEA = re.compile(
-    r"^\s*(?:GU[ÍI]A\s+INTERNA\s+DE\s+(?:CIERRE|SEGUIMIENTO|VISI[ÓO]N|AUDIO)[^\n]*|===\s*ANEXO_[A-Z_]+\s*===)\s*$",
+    r"^\s*(?:GU[ÍI]A\s+INTERNA\s+DE\s+(?:CIERRE|SEGUIMIENTO|VISI[ÓO]N|AUDIO|ETAPA|POST-LINK)[^\n]*|===\s*ANEXO_[A-Z_]+\s*===)\s*$",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 PATRON_ETIQUETA_PREFIJO = re.compile(
@@ -116,43 +120,43 @@ TEXTO_PASO_3 = (
     "¿Te envío tu *enlace oficial* para que veas tu monto exacto y los medios de pago disponibles, o tienes alguna duda? 📲"
 )
 
-# --- ROTACIÓN INTERCALADA Y NATURAL PARA CASO D (verbo, palanca, emoji, claves_a_evitar_si_ya_salieron) ---
+# --- ROTACIÓN INTERCALADA Y NEUTRA PARA CASO D (verbo, palanca, emoji, claves_a_evitar) ---
 ROTACION_CASO_D = (
     (
         "¿Te queda alguna otra duda o te envío...",
         "tu *enlace oficial* con el *50% de descuento* para que veas tu monto exacto y los medios de pago disponibles",
         "✨",
-        ("monto exacto", "enlace oficial con el"),
+        ("monto exacto", "enlace oficial con el", "medios de pago", "medio de pago", "aceptan"),
     ),
     (
         "¿Aprovechamos...",
         "el precio promocional de *$30 USD* (único pago de por vida) en lugar de ~$60 USD~",
         "🔥",
-        ("$30", "30 usd", "$60"),
+        ("$30", "30 usd", "$60", "precio", "cuesta"),
     ),
     (
         "¿Todo claro por aquí para preparar...",
-        "tu ingreso y empezar acompañada desde casa en la *Comunidad VIP*",
+        "tu ingreso y empezar con acompañamiento desde casa en la *Comunidad VIP*",
         "📲",
-        ("comunidad vip", "acompanamiento"),
+        ("comunidad vip", "acompanamiento", "profesora", "soporte"),
     ),
     (
         "¿Desbloqueamos...",
         "gratis tus *18 bonos exclusivos* junto con tu acceso de por vida",
         "🎁",
-        ("18 bonos", "bonos exclusivos"),
+        ("18 bonos", "bonos exclusivos", "bonos"),
     ),
     (
         "¿Quieres aclarar algún otro detalle o avanzamos...",
         "con el respaldo de los *7 días de garantía* en Hotmart",
         "🛡️",
-        ("garantia", "7 dias", "devolucion"),
+        ("garantia", "7 dias", "devolucion", "reembolso"),
     ),
     (
         "¿Empezamos...",
         "con los *3 programas completos* del *3x1*",
         "🎓",
-        ("3 programas", "velas artesanales", "jabones artesanales"),
+        ("3 programas", "3x1", "otro curso", "velas artesanales", "jabones artesanales"),
     ),
 )
 
@@ -213,7 +217,7 @@ PALABRAS_BLOQUEO_CONFIRMACION = {
     "gracias", "agradezco", "entendido", "reviso", "revisare", "aviso", "avisare",
     "error", "ayuda", "voucher", "oxxo", "oxo", "nequi", "neki", "pse", "efecty",
     "paypal", "bancolombia", "servipag", "sencillito", "mach", "spei", "daviplata",
-    "bizum", "zelle",
+    "bizum", "zelle", "experiencia", "virtual", "online",
 }
 
 DISPARADORES_TEMARIO = (
@@ -229,22 +233,34 @@ DISPARADORES_TEMARIO = (
     "ensen", "clase", "leccion", "laura", "andres", "instructor", "profesor", "manitas",
 )
 
-DISPARADORES_PAGOS = (
-    "yap", "plin", "tarjet", "debit", "credit", "cuota", "pagoefectivo", "pago efectivo",
-    "efectivo", "banco", "interbank", "bbva", "bcp", "scotiabank", "banbif",
-    "caja", "tambo", "kasnet", "agente", "paypal", "pay pal", "pagar", "pago", "pagos", "medio",
-    "metodo", "cupon", "109", "189", "aromaterapia", "arcilla", "polimeric", "casilla",
-    "marcar", "captura", "pantallazo", "aprob", "codigo", "confirmar",
-    "solicitar", "boton", "error", "rechaz", "fallo", "falla", "no puedo", "no me deja",
-    "trabo", "trabado", "limite", "saldo", "checkout", "formulario", "celular",
-    "matricul", "inscrib", "link", "enlace", "comprar", "deposito", "transfer",
-    "oxxo", "nequi", "neki", "efecty", "baloto", "spei", "mercado pago", "mercadopago",
-    "bancolombia", "sencillito", "servipag", "debito bancario", "pago sepa", "con sepa",
-    "aceptan sepa", "sepa debito", "daviplata", "bizum", "zelle",
-    "billetera", "dolar", "dolares", "moneda", "pesos", "soles", "cambio",
+DISPARADORES_PAGOS_BASE = (
+    "tarjet", "debit", "credit", "cuota", "paypal", "pay pal", "efectivo", "banco",
+    "medio", "metodo", "cupon", "109", "189", "aromaterapia", "arcilla", "polimeric",
+    "casilla", "marcar", "captura", "pantallazo", "boton", "error", "rechaz", "fallo",
+    "falla", "no puedo", "no me deja", "trabo", "trabado", "limite", "saldo", "checkout",
+    "formulario", "deposito", "transfer", "oxxo", "nequi", "neki", "efecty", "baloto",
+    "spei", "mercado pago", "mercadopago", "bancolombia", "sencillito", "servipag",
+    "debito bancario", "pago sepa", "con sepa", "aceptan sepa", "sepa debito",
+    "daviplata", "bizum", "zelle", "billetera", "dolar", "dolares", "moneda",
+    "pesos", "soles", "cambio", "pagos", "acepta", "como pago", "como se paga",
+    "donde pago", "pagar por", "puedo pagar",
 )
 
-DISPARADORES_PAGOS_PALABRAS = {"cip", "dni", "pse", "usd", "mach", "peso", "oxo"}
+DISPARADORES_PAGOS_BASE_PALABRAS = {"dni", "pse", "usd", "mach", "peso", "oxo"}
+
+DISPARADORES_YAPE_PLIN = (
+    "yap", "plin", "aprob", "codigo de aprob", "confirmar pago",
+    "solicitar aprob", "compras por internet", "dlocal",
+)
+
+DISPARADORES_PAGOEFECTIVO = (
+    "pagoefectivo", "pago efectivo", "plin", "interbank", "bbva", "bcp",
+    "scotiabank", "banbif", "caja arequipa", "tambo", "kasnet", "agente",
+    "western union", "banca por internet", "pago de servicios", "voucher",
+    "baucher", "pedido recibido",
+)
+
+DISPARADORES_PAGOEFECTIVO_PALABRAS = {"cip"}
 
 DISPARADORES_POSTPAGO = (
     "pague", "pagado", "ya hice", "ya cancel", "ya yape", "ya deposit", "ya transfer",
@@ -605,6 +621,45 @@ def es_mensaje_landing(texto_norm):
     return any(s in texto_norm for s in SENALES_LANDING)
 
 
+def es_cortesia_o_aviso_postlink(texto_raw):
+    """Detecta respuestas cortas de cortesía o aviso de pago en curso tras el enlace (sin negativas, dudas ni errores)."""
+    texto_limpio = (texto_raw or "").strip()
+    if not texto_limpio or "?" in texto_limpio or "¿" in texto_limpio:
+        return False
+    texto_norm = normalizar_texto(texto_limpio)
+    palabras = re.findall(r"[a-z0-9]+", texto_norm)
+    if not palabras or len(palabras) > 8:
+        return False
+
+    negativas_o_aplazamiento = (
+        "no gracias", "no, gracias", "por ahora no", "lo voy a pensar",
+        "lo pensare", "luego", "despues", "mas adelante", "otro dia",
+        "todavia no", "aun no", "no puedo", "no me deja", "no abre",
+    )
+    if any(n in texto_norm for n in negativas_o_aplazamiento):
+        return False
+
+    palabras_duda_o_traba = (
+        "error", "trabo", "trabado", "necesito ayuda", "me ayudas", "ayudame",
+        "me puedes ayudar", "ayuda con", "ayuda por favor", "duda", "consulta",
+        "como", "donde", "cuanto", "dolar", "soles", "pesos", "tarjeta", "yape",
+        "plin", "efecty", "nequi", "oxxo", "paypal", "pagoefectivo", "correo",
+        "pague", "pagado", "comprobante", "voucher",
+    )
+    if any(k in texto_norm for k in palabras_duda_o_traba):
+        return False
+
+    frases_cortesia_aviso = (
+        "gracias", "muchas gracias", "mil gracias", "ok", "okay", "okey", "dale",
+        "listo", "perfecto", "genial", "entendido", "excelente", "chevere",
+        "ahorita lo hago", "ahorita lo voy a hacer", "ahorita pago", "ahora lo hago",
+        "ahora pago", "ya voy a pagar", "voy a pagar", "voy a ingresar",
+        "voy a entrar", "ya entro", "ya ingreso", "ya lo hago", "enseguida pago",
+        "en un momento", "un momento", "voy a revisar", "lo reviso",
+    )
+    return any(f in texto_norm for f in frases_cortesia_aviso)
+
+
 def leer_archivo_texto(ruta, fallback=""):
     try:
         with open(ruta, "r", encoding="utf-8") as archivo:
@@ -616,20 +671,23 @@ def leer_archivo_texto(ruta, fallback=""):
 def cargar_prompt_modular():
     """
     Lee `prompt_ventas_universal.txt` y lo separa en memoria en:
-    nucleo + temario + pagos + postpago usando las líneas ===ANEXO_...===.
-    Si falta algún separador, avisa en los logs de Render y sigue funcionando con respaldo.
+    nucleo + embudo_frio + temario + pagos_base + yape_plin + pagoefectivo + postpago.
     """
+    secciones = {
+        "nucleo": "",
+        "embudo_frio": "",
+        "temario": "",
+        "pagos_base": "",
+        "yape_plin": "",
+        "pagoefectivo": "",
+        "postpago": "",
+    }
     contenido = leer_archivo_texto(ARCHIVO_PROMPT)
     if not contenido:
         log(f"[PROMPT ERROR] {ARCHIVO_PROMPT} no encontrado o vacío.")
-        return {
-            "nucleo": "Eres Carla, asesora de ventas de Creas y Aprendes.",
-            "temario": "",
-            "pagos": "",
-            "postpago": "",
-        }
+        secciones["nucleo"] = "Eres Carla, asesora de ventas de Creas y Aprendes."
+        return secciones
 
-    secciones = {"nucleo": "", "temario": "", "pagos": "", "postpago": ""}
     partes = PATRON_SEPARADORES.split(contenido)
     secciones["nucleo"] = partes[0].strip()
 
@@ -643,7 +701,10 @@ def cargar_prompt_modular():
     if len(partes) == 1:
         log(f"[PROMPT AVISO] No se detectaron separadores ===ANEXO_...=== en {ARCHIVO_PROMPT}; usando archivo completo.")
     else:
-        faltantes = [k for k in ("temario", "pagos", "postpago") if not secciones[k]]
+        faltantes = [
+            k for k in ("embudo_frio", "temario", "pagos_base", "yape_plin", "pagoefectivo", "postpago")
+            if not secciones[k]
+        ]
         if faltantes:
             log(f"[PROMPT AVISO] Secciones vacías o sin separador en {ARCHIVO_PROMPT}: {faltantes}")
 
@@ -694,16 +755,67 @@ def normalizar_etiquetas_multimedia(texto):
     return re.sub(patron_respaldo, _reemplazar_marca, texto, flags=re.IGNORECASE)
 
 
+def esta_en_etapa_caso_b(numero_remitente, memoria):
+    """True si es tráfico frío que ya vio temario.pdf pero aún NO vio el precio de $30 USD ni bonos ni link."""
+    if not memoria:
+        return False
+    with semaforo:
+        est = estado_remarketing.get(numero_remitente, {})
+        if est.get("origen_landing") or est.get("precio_enviado") or est.get("link_enviado") or est.get("pago_confirmado"):
+            return False
+
+    historial_low = "\n".join(memoria).lower()
+    if any(es_mensaje_landing(normalizar_texto(item)) for item in memoria if item.startswith("Cliente:")):
+        return False
+    if "temario.pdf" not in historial_low:
+        return False
+    if any(k in historial_low for k in ("$30", "30 usd", "bonos.pdf", "video-plataforma.mp4", "go.hotmart.com")):
+        return False
+    return True
+
+
+def cliente_pide_avanzar_a_paso_3(texto_recibido):
+    """True SOLO si el cliente pide precio/bonos/plataforma o confirma avanzar de forma limpia (sin consulta/objeción)."""
+    texto_raw = (texto_recibido or "").strip()
+    if not texto_raw:
+        return False
+    texto_norm = normalizar_texto(texto_raw)
+    palabras = re.findall(r"[a-z0-9]+", texto_norm)
+    set_palabras = set(palabras)
+
+    claves_paso_3 = (
+        "precio", "costo", "cuesta", "valor", "cuanto cuesta", "cuanto vale",
+        "cuanto sale", "cuanto es", "cuanto seria", "a cuanto",
+        "bono", "bonos", "plataforma", "promocion", "oferta", "descuento",
+    )
+    if any(k in texto_norm for k in claves_paso_3):
+        return True
+
+    if "?" in texto_raw or "¿" in texto_raw:
+        return False
+
+    if len(palabras) <= 7 and bool(set_palabras & PALABRAS_AFIRMATIVAS) and not (set_palabras & PALABRAS_BLOQUEO_CONFIRMACION):
+        return True
+
+    return False
+
+
 def filtrar_multimedia_no_solicitada(
-    texto, texto_recibido, memoria, origen_landing, link_enviado, pago_confirmado, hay_audio=False
+    texto,
+    texto_recibido,
+    memoria,
+    origen_landing,
+    link_enviado,
+    pago_confirmado,
+    hay_audio=False,
+    bloquear_paso_3_prematuro=False,
 ):
     """
     Candado multimedia a 0 tokens:
-- En tráfico frío normal (Pasos 1-3) no restringe archivos válidos.
-- Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
-- En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
-      NO haya pedido explícitamente en su mensaje actual (evitando que se cuele `video-plataforma.mp4`).
-      Si el mensaje actual es una nota de voz, permite el envío solo si Gemini detectó el pedido en el audio.
+    - Bloquea SIEMPRE `video-gancho.mp4` si ya hay historial o si viene de la landing.
+    - En Etapa 2 (post-temario ante consulta/objeción), bloquea `bonos.pdf` y `video-plataforma.mp4` no solicitados.
+    - En Modo Landing, Post-Link (Caso E) o Post-Pago bloquea cualquier archivo que el cliente
+      NO haya pedido explícitamente en su mensaje actual (en audio se respeta la detección de Gemini).
     """
     if not texto or "[" not in texto:
         return texto
@@ -730,6 +842,11 @@ def filtrar_multimedia_no_solicitada(
         # Nunca reenviar video de bienvenida si ya hay historial o viene de landing
         if archivo == "video-gancho.mp4" and (memoria or modo_estricto):
             log(f"[BLINDAJE MEDIA] Bloqueado {archivo} no autorizado.")
+            return ""
+
+        # En Etapa 2 (post-temario) no permitir lanzar Paso 3 ante consultas/objeciones sin pedido de precio/bonos
+        if bloquear_paso_3_prematuro and not hay_audio and archivo in ("bonos.pdf", "video-plataforma.mp4"):
+            log(f"[BLINDAJE MEDIA ETAPA 2] Bloqueado {archivo} prematuro ante consulta.")
             return ""
 
         # En Modo Landing, Post-Link o Post-Pago solo dejar pasar si el cliente pidió ese archivo
@@ -855,10 +972,74 @@ def limpiar_formato_whatsapp(texto, cierre_respaldo="", quitar_saludo_repetido=F
     return texto
 
 
+def obtener_nota_etapa_caso_b(numero_remitente, memoria, media_recibida=None, texto_recibido=""):
+    """
+    Si el cliente está en tráfico frío en Etapa 2 (ya vio temario.pdf, aún NO vio $30 USD)
+    y hace una consulta u objeción sin pedir precio/bonos, frena el Paso 3 prematuro y mantiene
+    el puente compatible con el atajo gratis del Paso 3.
+    """
+    if media_recibida or not esta_en_etapa_caso_b(numero_remitente, memoria):
+        return ""
+    if cliente_pide_avanzar_a_paso_3(texto_recibido):
+        return ""
+
+    return (
+        "GUÍA INTERNA DE ETAPA PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
+        "El cliente está en ETAPA 2 (ya vio temario.pdf, pero todavía NO pidió el precio ni los bonos; solo hizo una consulta u objeción). "
+        "Responde ÚNICAMENTE su consulta u objeción de forma natural y con trato 100% neutro. "
+        "TERMINANTEMENTE PROHIBIDO lanzar el Paso 3, enviar bonos.pdf, enviar video-plataforma.mp4 o mencionar el precio de $30 USD en este turno. "
+        "Cierra en un último párrafo aparte con UNA sola pregunta corta y natural (variando el verbo inicial y el emoji final respecto al mensaje anterior) "
+        "invitando a ver los *18 bonos*, la *plataforma por dentro* y el *precio promocional*."
+    )
+
+
+def obtener_nota_post_link(numero_remitente, memoria, media_recibida=None, texto_recibido=""):
+    """
+    Guía ligera de Copiloto Activo en etapa Post-Link (cuando link_enviado=True y pago_confirmado=False).
+    Se apaga automáticamente ante adjuntos o señales de Post-Pago para no interferir con comprobantes ni accesos.
+    """
+    if not memoria or media_recibida:
+        return ""
+
+    with semaforo:
+        est = estado_remarketing.get(numero_remitente, {})
+        link_enviado = bool(est.get("link_enviado"))
+        pago_confirmado = bool(est.get("pago_confirmado"))
+
+    historial_low = "\n".join(memoria).lower()
+    if pago_confirmado or not (link_enviado or "go.hotmart.com" in historial_low):
+        return ""
+
+    texto_norm = normalizar_texto(texto_recibido)
+    set_palabras = set(re.findall(r"[a-z0-9]+", texto_norm))
+    if (
+        bool(set_palabras & DISPARADORES_POSTPAGO_PALABRAS)
+        or bool(re.search(r"\bhp\d+", texto_norm))
+        or any(k in texto_norm for k in DISPARADORES_POSTPAGO)
+    ):
+        return ""
+
+    if es_cortesia_o_aviso_postlink(texto_recibido):
+        return (
+            "GUÍA INTERNA DE POST-LINK PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
+            "El cliente YA tiene su enlace oficial arriba y acaba de enviar una respuesta corta de cortesía o confirmación de que va a inscribirse. "
+            "NO te despidas en frío (PROHIBIDO decir 'cuando estés lista' ni 'para cuando gustes'), NO vuelvas a vender, NO pegues el enlace otra vez y NO repitas 'Comunidad VIP' si ya salió en los últimos 2 mensajes. "
+            "Responde cálida y con trato 100% neutro confirmando que quedas aquí pendiente mientras completa su inscripción, "
+            "y cierra en párrafo aparte con una frase corta y variada de apoyo activo (por ejemplo, preguntando si pudo abrir bien el enlace o recordando que si surge cualquier duda en pantalla puede escribirte o enviar una captura para guiar al instante)."
+        )
+
+    return (
+        "GUÍA INTERNA DE POST-LINK PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
+        "El cliente YA tiene su enlace oficial arriba (ETAPA POST-LINK / CASO E). "
+        "Resuelve su consulta o duda de frente (sin 'Sí,' en preguntas abiertas y con trato 100% neutro), NO vuelvas a pegar el enlace salvo que lo pida expresamente, "
+        "NO repitas 'Comunidad VIP' ni '18 bonos' como relleno, y cierra en párrafo aparte con una frase corta y variada de acompañamiento real en el proceso de pago (ofreciendo guía paso a paso o revisar captura si se traba)."
+    )
+
+
 def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None, texto_recibido=""):
     """
     Si el cliente ya vio temario + precio de $30 USD (Paso 3) —o está en MODO LANDING— y aún NO recibió el link ni pagó,
-    devuelve (nota_caso_d, cierre_respaldo) con la palanca de cierre del turno evitando repetir temas recién tocados.
+    devuelve (nota_caso_d, cierre_respaldo) con la palanca de cierre del turno evitando repetir temas recién tocados o consultados.
     Se apaga automáticamente ante pedido de enlace/inscripción, confirmaciones afirmativas o salidas corteses.
     """
     if not memoria or media_recibida:
@@ -903,7 +1084,7 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
                 break
         carla_pregunto_freno = any(
             k in ultima_carla
-            for k in ("te frena", "te genero duda", "alguna duda puntual que todavia", "cual es esa duda")
+            for k in ("te frena", "frena tu decision", "te genero duda", "alguna duda puntual", "cual es esa duda")
         )
         carla_cierre_doble = any(
             k in ultima_carla
@@ -975,14 +1156,16 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
 
         turnos_post_precio = sum(1 for item in memoria[idx_paso_precio + 1:] if item.startswith("Tú:"))
 
-    # Evitar repetir palancas que Carla ya mencionó en sus últimos 2 mensajes
-    ultimas_carla = normalizar_texto("\n".join([item for item in memoria if item.startswith("Tú:")][-2:]))
+    # Evitar repetir palancas que Carla mencionó en sus últimos 2 mensajes O que el cliente acaba de preguntar ahora
+    contexto_evitar = normalizar_texto(
+        "\n".join([item for item in memoria if item.startswith("Tú:")][-2:]) + "\n" + texto_raw
+    )
     base_idx = turnos_post_precio % len(ROTACION_CASO_D)
     idx_elegido = base_idx
     for offset in range(len(ROTACION_CASO_D)):
         cand = (base_idx + offset) % len(ROTACION_CASO_D)
         claves_evitar = ROTACION_CASO_D[cand][3]
-        if not any(c in ultimas_carla for c in claves_evitar):
+        if not any(c in contexto_evitar for c in claves_evitar):
             idx_elegido = cand
             break
 
@@ -991,12 +1174,11 @@ def obtener_nota_rotacion_caso_d(numero_remitente, memoria, media_recibida=None,
 
     nota_caso_d = (
         "GUÍA INTERNA DE CIERRE PARA ESTE TURNO (NO IMPRIMIR NI CITAR ESTA GUÍA): "
-        "Si el cliente NO está pidiendo el enlace, NO está preguntando cómo inscribirse ni confirmando que quiere avanzar (Paso 4), "
-        "NO está diciendo 'lo voy a pensar' ni despidiéndose con cortesía, "
-        f"termina tu respuesta en un último párrafo aparte con UNA sola pregunta natural y corta que empiece con '{verbo}', "
+        "Si el cliente NO pide enlace, NO pregunta cómo inscribirse ni confirma avanzar (Paso 4), "
+        "y NO dice 'lo voy a pensar' ni se despide con cortesía, "
+        f"termina en un último párrafo aparte con UNA pregunta natural y neutra que empiece con '{verbo}', "
         f"enfoque SOLO esta palanca: {palanca}, y termine con '? {emoji}'. "
-        "PROHIBIDO hablar de cupos, últimos lugares, 'hoy', 'solo hoy', 'hoy mismo', 'tu país' ni 'tu región'. "
-        "Varía siempre tu redacción para sonar natural y nunca robot; nunca copies texto de estas instrucciones ni cierres de mensajes anteriores."
+        "Varía siempre tu redacción sin copiar cierres anteriores ni usar 'hoy' o género femenino hacia el cliente."
     )
     return nota_caso_d, cierre_respaldo
 
@@ -1086,46 +1268,112 @@ def detectar_paso_gratis(texto_recibido, media_recibida, memoria):
     return None, None
 
 
-def seleccionar_anexos(numero_remitente, texto_recibido, media_recibida, secciones):
-    """Inyecta dinámicamente solo los anexos relevantes para este turno (pueden combinarse varios)."""
+def seleccionar_anexos(numero_remitente, texto_recibido, media_recibida, secciones, memoria=None):
+    """Inyecta dinámicamente solo los sub-anexos necesarios para este turno (reduce ~50% de tokens)."""
+    memoria = memoria or []
     texto_norm = normalizar_texto(texto_recibido)
     set_palabras = set(re.findall(r"[a-z0-9]+", texto_norm))
+    hay_media = bool(media_recibida)
     hay_audio = bool(media_recibida and any(m.get("media_type") == "audio" for m in media_recibida))
 
     with semaforo:
         est = estado_remarketing.get(numero_remitente, {})
+        origen_landing = bool(est.get("origen_landing"))
+        precio_enviado = bool(est.get("precio_enviado"))
         link_enviado = bool(est.get("link_enviado"))
         pago_confirmado = bool(est.get("pago_confirmado"))
 
-    usar_temario = hay_audio or any(k in texto_norm for k in DISPARADORES_TEMARIO)
-    usar_pagos = (
-        bool(media_recibida)
-        or (link_enviado and not pago_confirmado)
-        or bool(set_palabras & DISPARADORES_PAGOS_PALABRAS)
-        or any(k in texto_norm for k in DISPARADORES_PAGOS)
+    historial_low = "\n".join(memoria).lower()
+    es_landing = origen_landing or es_mensaje_landing(texto_norm) or any(
+        es_mensaje_landing(normalizar_texto(item)) for item in memoria if item.startswith("Cliente:")
     )
+    ya_vio_temario = "temario.pdf" in historial_low
+    ya_vio_precio = precio_enviado or ("$30" in historial_low or "30 usd" in historial_low)
+    link_enviado_real = link_enviado or ("go.hotmart.com" in historial_low)
+
+    # 1. EMBUDO FRÍO: solo en tráfico frío mientras falte temario o precio (nunca en Landing ni Post-Link)
+    usar_embudo_frio = (
+        (not es_landing)
+        and (not link_enviado_real)
+        and (not pago_confirmado)
+        and (not (ya_vio_temario and ya_vio_precio))
+    )
+
+    # 2. TEMARIO
+    usar_temario = hay_audio or any(k in texto_norm for k in DISPARADORES_TEMARIO)
+
+    # 3. PAGOS MODULARES (pagos_base / yape_plin / pagoefectivo)
+    es_consulta_solo_entrega = any(
+        k in texto_norm for k in ("como llega", "como me llega", "como llevo", "como recibo", "como accedo")
+    )
+    es_cortesia_postlink = link_enviado_real and (not pago_confirmado) and es_cortesia_o_aviso_postlink(texto_recibido)
+
+    usar_yape_plin = hay_media or any(k in texto_norm for k in DISPARADORES_YAPE_PLIN)
+    usar_pagoefectivo = (
+        hay_media
+        or bool(set_palabras & DISPARADORES_PAGOEFECTIVO_PALABRAS)
+        or any(k in texto_norm for k in DISPARADORES_PAGOEFECTIVO)
+    )
+    usar_pagos_base = (
+        hay_media
+        or bool(set_palabras & DISPARADORES_PAGOS_BASE_PALABRAS)
+        or any(k in texto_norm for k in DISPARADORES_PAGOS_BASE)
+    )
+
+    # En Post-Link ante una duda o traba (sin ser cortesía simple), activa pagos_base y hereda Yape/PagoEfectivo recientes
+    if link_enviado_real and (not pago_confirmado) and (not es_cortesia_postlink) and (not es_consulta_solo_entrega):
+        tiene_duda_checkout = (
+            ("?" in (texto_recibido or ""))
+            or ("¿" in (texto_recibido or ""))
+            or any(
+                k in texto_norm
+                for k in (
+                    "necesito ayuda", "me ayudas", "ayudame", "paso", "ahora",
+                    "pantalla", "hago", "boton", "error", "no puedo",
+                    "no me deja", "trabo", "trabado", "pago", "pagar",
+                )
+            )
+        )
+        if tiene_duda_checkout:
+            usar_pagos_base = True
+            contexto_reciente = normalizar_texto("\n".join(memoria[-4:]))
+            if any(k in contexto_reciente for k in ("yap", "plin", "aprobar compras", "confirmar pago", "solicitar aprob")):
+                usar_yape_plin = True
+            if any(k in contexto_reciente for k in ("pagoefectivo", "pago efectivo", "codigo cip", "cip", "tambo", "kasnet")):
+                usar_pagoefectivo = True
+
+    # Evitar disparar pagos_base en consultas puras de entrega o cortesías post-link sin mención de método/moneda
+    if (es_consulta_solo_entrega or es_cortesia_postlink) and not hay_media:
+        if not any(
+            k in texto_norm
+            for k in ("tarjet", "paypal", "efectivo", "dolar", "moneda", "soles", "pesos", "efecty", "nequi", "oxxo")
+        ):
+            usar_pagos_base = False
+
+    # 4. POST-PAGO (independiente de link_enviado para atender compradores directos de la web)
     usar_postpago = (
-        bool(media_recibida)
+        hay_media
         or pago_confirmado
         or bool(set_palabras & DISPARADORES_POSTPAGO_PALABRAS)
         or bool(re.search(r"\bhp\d+", texto_norm))
         or any(k in texto_norm for k in DISPARADORES_POSTPAGO)
     )
 
+    orden_anexos = (
+        ("embudo_frio", usar_embudo_frio),
+        ("temario", usar_temario),
+        ("pagos_base", usar_pagos_base),
+        ("yape_plin", usar_yape_plin),
+        ("pagoefectivo", usar_pagoefectivo),
+        ("postpago", usar_postpago),
+    )
+
     bloques = []
     nombres = []
-
-    if usar_temario and secciones.get("temario"):
-        bloques.append(secciones["temario"])
-        nombres.append("temario")
-
-    if usar_pagos and secciones.get("pagos"):
-        bloques.append(secciones["pagos"])
-        nombres.append("pagos")
-
-    if usar_postpago and secciones.get("postpago"):
-        bloques.append(secciones["postpago"])
-        nombres.append("postpago")
+    for clave, activo in orden_anexos:
+        if activo and secciones.get(clave):
+            bloques.append(secciones[clave])
+            nombres.append(clave)
 
     return "\n\n".join(bloques), nombres
 
@@ -1404,12 +1652,12 @@ def ejecutar_remarketing(numero_remitente):
                 "Han pasado 2 horas desde tu último mensaje y el prospecto no ha respondido. "
                 "Ya conoce el precio promocional de *$30 USD* (o revisó la página del programa 3x1), pero todavía no pidió el enlace oficial. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN pegar el enlace todavía) "
-                "sonando 100% humana, cercana, natural y breve (máximo 2 a 3 párrafos cortos). "
+                "sonando 100% humana, cercana, natural, breve (2 a 3 párrafos cortos) y con trato 100% neutro hacia el cliente (sin asumir género femenino ni masculino). "
                 "PROHIBIDO hablar de cupos, últimos lugares, 'solo hoy', 'hoy mismo', 'tu país', 'tu región' o mencionar métodos locales puntuales como Yape, PagoEfectivo, Nequi u OXXO si el cliente no los nombró antes. "
                 "Ten en cuenta lo último que conversaron para NO repetir exactamente las mismas frases, y apóyate con naturalidad en estos dos alivios complementarios: "
-                "1) Que no necesita gastar en máquinas caras ni talleres costosos porque puede empezar con implementos sencillos que ya tiene en cocina y avanzar a su ritmo desde casa, acompañada por *6 meses en nuestra Comunidad VIP*. "
-                "2) Que sigue respaldada por los *7 días de garantía* en *Hotmart* si desea probar las clases por dentro sin riesgo. "
-                "Deja el último párrafo SOLO para una pregunta breve y empática invitándola a contarte con confianza si hay alguna duda puntual sobre los materiales, las clases o el pago que todavía la frena."
+                "1) Que no necesita gastar en máquinas caras ni talleres costosos porque puede empezar con implementos sencillos que ya tiene en cocina y avanzar a su ritmo desde casa, con *6 meses de acompañamiento en nuestra Comunidad VIP*. "
+                "2) Que cuenta con el respaldo de los *7 días de garantía* en *Hotmart* si desea probar las clases por dentro sin riesgo. "
+                "Deja el último párrafo SOLO para una pregunta breve y empática invitando a contarte con confianza si hay alguna duda puntual sobre los materiales, las clases o el pago que todavía te frena."
             )
         else:
             orden_interna = (
@@ -1417,12 +1665,12 @@ def ejecutar_remarketing(numero_remitente):
                 "Han pasado 2 horas desde tu último mensaje y el prospecto no ha respondido. "
                 "Ya recibió el enlace oficial de Hotmart, pero todavía no ha confirmado su pago. "
                 "Redacta UN solo mensaje de seguimiento por WhatsApp (SOLO TEXTO, sin etiquetas [VIDEO]/[DOCUMENT]/[IMAGE] y SIN volver a pegar la URL del enlace) "
-                "sonando 100% humana, cercana y breve (máximo 2 a 3 párrafos cortos). "
+                "sonando 100% humana, cercana, breve (2 a 3 párrafos cortos) y con trato 100% neutro hacia el cliente. "
                 "PROHIBIDO hablar de cupos, 'solo hoy', 'hoy mismo', 'tu país' o 'tu región', y PROHIBIDO mencionar Yape, PagoEfectivo, Nequi u OXXO salvo que el cliente los haya mencionado antes en el historial. "
                 "Retoma el hilo natural según lo último que hablaron (por ejemplo el método de pago que mencionó): "
-                "pregúntale con naturalidad si pudo abrir bien el enlace o si le apareció algún detalle en pantalla, "
-                "recuérdale brevemente que su pago entra directo por *Hotmart* con total seguridad y cuenta con *7 días de garantía* para revisar el programa por dentro con tranquilidad, "
-                "y cierra en el último párrafo SOLO ofreciéndole ayuda inmediata si se trabó en algún paso con su *tarjeta de débito*, *tarjeta de crédito*, *PayPal* o *medios de pago locales*."
+                "pregunta con naturalidad si pudo abrir bien el enlace o si le apareció algún detalle en pantalla, "
+                "recuerda brevemente que su pago entra directo por *Hotmart* con total seguridad y cuenta con *7 días de garantía* para revisar el programa por dentro con tranquilidad, "
+                "y cierra en el último párrafo SOLO ofreciendo ayuda inmediata si se trabó en algún paso con su *tarjeta de débito*, *tarjeta de crédito*, *PayPal* o *medios de pago locales*."
             )
 
         prompt_rmk = f"{texto_historial}{orden_interna}".strip()
@@ -1746,7 +1994,7 @@ def enviar_respuesta_carla(numero_remitente, respuesta_final, activar_remarketin
         log(f"[ENVIO ERROR GENERAL] {traceback.format_exc()}")
 
 
-# --- CEREBRO DE CARLA (PASOS 1-3 + LANDING GRATIS + NÚCLEO FIJO + 3 ANEXOS DESDE 1 SOLO TXT + VISIÓN Y AUDIO) ---
+# --- CEREBRO DE CARLA (PASOS 1-3 + LANDING GRATIS + NÚCLEO COMPACTO + 6 ANEXOS BAJO DEMANDA + VISIÓN Y AUDIO) ---
 def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=None):
     global historial_conversaciones
 
@@ -1798,7 +2046,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
             secciones = cargar_prompt_modular()
             instruccion_base = secciones["nucleo"]
             bloque_anexos, anexos_usados = seleccionar_anexos(
-                numero_remitente, texto_recibido, media_recibida, secciones
+                numero_remitente, texto_recibido, media_recibida, secciones, memoria
             )
 
             texto_historial = ""
@@ -1851,7 +2099,13 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 enviar_respuesta_carla(numero_remitente, respuesta_fallback_audio, activar_remarketing=False)
                 return
 
+            nota_caso_b = obtener_nota_etapa_caso_b(
+                numero_remitente, memoria, media_recibida, texto_recibido
+            )
             nota_caso_d, cierre_respaldo_caso_d = obtener_nota_rotacion_caso_d(
+                numero_remitente, memoria, media_recibida, texto_recibido
+            )
+            nota_post_link = obtener_nota_post_link(
                 numero_remitente, memoria, media_recibida, texto_recibido
             )
 
@@ -1862,7 +2116,11 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                 secciones_usuario.append(texto_historial)
             if notas_adjuntos:
                 secciones_usuario.append("\n\n".join(notas_adjuntos))
-            if nota_caso_d:
+            if nota_caso_b:
+                secciones_usuario.append(nota_caso_b)
+            elif nota_post_link:
+                secciones_usuario.append(nota_post_link)
+            elif nota_caso_d:
                 secciones_usuario.append(nota_caso_d)
             secciones_usuario.append(f"Mensaje actual del prospecto: '{texto_recibido}'")
             prompt_usuario = "\n\n".join(secciones_usuario)
@@ -1910,6 +2168,7 @@ def procesar_mensaje_gemini(numero_remitente, texto_recibido, media_recibida=Non
                         link_ya_enviado,
                         pago_ya_confirmado,
                         hay_audio=tiene_audio_adjunto,
+                        bloquear_paso_3_prematuro=bool(nota_caso_b),
                     )
                     texto_sin_link_repetido = evitar_enlace_repetido(
                         texto_filtrado,
